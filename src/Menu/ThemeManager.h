@@ -296,11 +296,7 @@ public:
 		static constexpr float HOME_TWO_COLUMN_MIN_CHARS = 60.0f;                           // Content width, in average character widths, for two card columns
 		static constexpr float HOME_CARD_ACTION_GAP = 4.0f;                                 // Extra gap above a card's action buttons
 		static constexpr float HOME_PRESET_THUMB_SIZE = 64.0f;                              // Active preset thumbnail edge
-		static constexpr float HOME_DISCORD_BANNER_MAX_HEIGHT = 110.0f;                     // Discord banner height cap; its width follows the aspect ratio
 		static constexpr float ISSUES_REFRESH_SECONDS = 0.5f;                               // How often the Issues nav entry and Home recount active constraints
-		static constexpr float HOME_STRIP_FIRST_FRAME_FRAMES = 4.0f;                        // Bottom strip height guess for the first frame, in frame heights
-		static constexpr ImVec4 HOME_DISCORD_BANNER_HOVER_COLOR{ 0.1f, 0.1f, 0.1f, 0.3f };  // Subtle hover behind the transparent banner button
-		static constexpr ImVec4 HOME_DISCORD_BANNER_ACTIVE_COLOR{ 0.2f, 0.2f, 0.2f, 0.5f };
 		static constexpr float HOME_SETUP_WATERMARK_MONO_ALPHA = 0.24f;                   // First-time setup dialog logo watermark opacity, monochrome logo
 		static constexpr ImU32 HOME_SETUP_WATERMARK_COLOR = IM_COL32(255, 255, 255, 60);  // ... and its tint, full-colour logo
 

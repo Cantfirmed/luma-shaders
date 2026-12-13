@@ -514,63 +514,6 @@ namespace
 			RenderFeatureChips("##Recent", recent, Icons::TI(ICON_TI_CLOCK));
 		}
 	}
-
-	/// Height of the pinned bottom strip as measured last frame, so the card area above leaves exactly that much.
-	float g_stripHeight = 0.0f;
-
-	/**
-	 * @brief The Discord banner and the project link chips, pinned to the bottom of the Home page across its full
-	 * width. The banner grows with the width up to a height cap, keeping its aspect ratio; the links sit in a row below.
-	 */
-	void RenderBottomStrip()
-	{
-		const float scale = Util::GetUIScale();
-		const float startY = ImGui::GetCursorPosY();
-		ImGui::Separator();
-
-		const auto& discord = Util::IconLoader::GetIcons().discord;
-		const float avail = ImGui::GetContentRegionAvail().x;
-		if (discord.texture && discord.size.x > 0.0f && discord.size.y > 0.0f) {
-			const float aspect = discord.size.x / discord.size.y;
-			const float width = std::max(1.0f, std::min(avail, Constants::HOME_DISCORD_BANNER_MAX_HEIGHT * scale * aspect));
-			const ImVec2 size = Util::IconLoader::SnapToPixel(ImVec2(width, width / aspect));
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - width) * 0.5f);
-
-			ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-			ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32_BLACK_TRANS);
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Constants::HOME_DISCORD_BANNER_HOVER_COLOR);
-			ImGui::PushStyleColor(ImGuiCol_ButtonActive, Constants::HOME_DISCORD_BANNER_ACTIVE_COLOR);
-			if (ImGui::ImageButton("##DiscordButton", Util::IconLoader::ViewForSize(discord.texture, size), size))
-				MenuLinks::Open(MenuLinks::Link::Discord);
-			ImGui::PopStyleColor(3);
-			ImGui::PopStyleVar(2);
-		} else if (Util::Button(T("menu.home.join_discord", "Join our Discord"), ImVec2(avail, 0.0f))) {
-			MenuLinks::Open(MenuLinks::Link::Discord);
-		}
-		Util::AddTooltip(T("menu.home.join_discord", "Join our Discord"));
-
-		using MenuLinks::Link;
-		constexpr std::array links = { Link::NexusMods, Link::GitHub, Link::Wiki };
-		const Icons::GlyphRef linkIcon = Icons::TI(MenuIcons::kExternal);
-		// The row is centred under the banner
-		float rowWidth = ImGui::GetStyle().ItemSpacing.x * static_cast<float>(links.size() - 1);
-		for (const auto link : links)
-			rowWidth += BrowserUI::MeasureChip(MenuLinks::GetLabel(link), true);
-		if (rowWidth < avail)
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - rowWidth) * 0.5f);
-		for (size_t i = 0; i < links.size(); ++i) {
-			const char* label = MenuLinks::GetLabel(links[i]);
-			if (i > 0)
-				BrowserUI::SameLineIfFits(BrowserUI::MeasureChip(label, true));
-			ImGui::PushID(static_cast<int>(links[i]));
-			if (BrowserUI::Chip("##link", label, linkIcon))
-				MenuLinks::Open(links[i]);
-			ImGui::PopID();
-			Util::AddTooltip(MenuLinks::GetUrl(links[i]));
-		}
-		g_stripHeight = ImGui::GetCursorPosY() - startY + ImGui::GetStyle().ItemSpacing.y;
-	}
 }
 
 bool HomePageRenderer::IsShowing()
@@ -674,9 +617,7 @@ void HomePageRenderer::RenderHomePage()
 	ImGui::BeginChild("HomePage", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
 
 	pageCards = Util::Anim::EnterGroup(ImGui::GetID("HomeCards"));
-	// Cards scroll above; the Discord banner and links stay pinned below them
-	const float stripReserve = g_stripHeight > 0.0f ? g_stripHeight : ImGui::GetFrameHeight() * Constants::HOME_STRIP_FIRST_FRAME_FRAMES;
-	ImGui::BeginChild("##HomeCards", ImVec2(0.0f, -stripReserve), ImGuiChildFlags_NavFlattened);
+	ImGui::BeginChild("##HomeCards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened);
 	if (std::exchange(attentionScrollPending, false))
 		ImGui::SetScrollY(0.0f);
 
@@ -703,7 +644,6 @@ void HomePageRenderer::RenderHomePage()
 	}
 
 	ImGui::EndChild();
-	RenderBottomStrip();
 
 	ImGui::EndChild();
 }
