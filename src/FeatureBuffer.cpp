@@ -18,8 +18,8 @@
 #include "Features/PhysicalSky.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/ProceduralSun.h"
+#include "Features/RadianceCascades.h"
 #include "Features/RainRefraction.h"
-#include "Features/ScreenSpaceGI.h"
 #include "Features/Skin.h"
 #include "Features/Skylighting.h"
 #include "Features/SnowCover.h"
@@ -77,7 +77,7 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::viewAtmosphere.settings,
 		globals::features::proceduralSun.GetCommonBufferData(),
 		globals::features::proceduralNightSky.GetCommonBufferData(),
-		globals::features::screenSpaceGI.GetCommonBufferData(),
+		globals::features::radianceCascades.GetCommonBufferData(),
 		globals::features::snowCover.GetCommonBufferData(a_inWorld),
 		globals::features::snowCover.ice.GetCommonBufferData());
 }

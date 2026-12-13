@@ -29,10 +29,10 @@
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/ProceduralSun.h"
+#include "Features/RadianceCascades.h"
 #include "Features/RainRefraction.h"
 #include "Features/RemoteControl.h"
 #include "Features/RenderDoc.h"
-#include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
@@ -53,10 +53,12 @@
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
 #include "Features/WetnessEffects.h"
+#include "Features/WindFeature.h"
 #include "HiZPyramid.h"
 #include "Menu.h"
 #include "ShaderCache.h"
 #include "State.h"
+#include "TerrainHeightMap.h"
 #include "TruePBR.h"
 #include "Utils/Game.h"
 
@@ -88,8 +90,8 @@ namespace globals
 		InteriorSun interiorSun{};
 		PhysicalSky physicalSky{};
 		ProceduralSun proceduralSun{};
+		RadianceCascades radianceCascades{};
 		RainRefraction rainRefraction{};
-		ScreenSpaceGI screenSpaceGI{};
 		ScreenSpaceShadows screenSpaceShadows{};
 		Skylighting skylighting{};
 		SnowCover snowCover{};
@@ -107,6 +109,7 @@ namespace globals
 		WaterEffects waterEffects{};
 		PerformanceOverlay performanceOverlay{};
 		WetnessEffects wetnessEffects{};
+		WindFeature wind{};
 		ExtendedTranslucency extendedTranslucency{};
 		Upscaling upscaling{};
 		HDRDisplay hdrDisplay{};
@@ -145,6 +148,7 @@ namespace globals
 		float* deltaTime = nullptr;
 		RE::BSUtilityShader* utilityShader = nullptr;
 		RE::PlayerCharacter* player = nullptr;
+		RE::BGSGrassManager* grassManager = nullptr;
 		RE::Sky* sky = nullptr;
 		RE::UI* ui = nullptr;
 		RE::Calendar* calendar = nullptr;
@@ -154,7 +158,7 @@ namespace globals
 
 		RE::BSGraphics::PixelShader** currentPixelShader = nullptr;
 		RE::BSGraphics::VertexShader** currentVertexShader = nullptr;
-		REX::EnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags = nullptr;
+		REX::TEnumSet<RE::BSGraphics::ShaderFlags, uint32_t>* stateUpdateFlags = nullptr;
 
 		RE::Setting* bEnableLandFade = nullptr;
 		RE::Setting* bShadowsOnGrass = nullptr;
@@ -195,6 +199,8 @@ namespace globals
 
 	static Profiler profilerInstance;
 	Profiler* profiler = &profilerInstance;
+	static TerrainHeightMap terrainHeightMapInstance;
+	TerrainHeightMap* terrainHeightMap = &terrainHeightMapInstance;
 	static HiZPyramid hiZPyramidInstance;
 	HiZPyramid* hiZPyramid = &hiZPyramidInstance;
 
@@ -259,6 +265,7 @@ namespace globals
 		using namespace game;
 		RefreshTES();
 		player = RE::PlayerCharacter::GetSingleton();
+		grassManager = RE::BGSGrassManager::GetSingleton();
 		tes = RE::TES::GetSingleton();
 		sky = RE::Sky::GetSingleton();
 		calendar = RE::Calendar::GetSingleton();

@@ -531,7 +531,7 @@ namespace SharedData
 
 		// GENERAL
 		uint enabled;  //
-		float pad;
+		uint directionalLightEnabled;
 		float vanillaMix;
 
 		// WORLD
@@ -647,14 +647,11 @@ namespace SharedData
 		float shootingStarWidth;
 	};
 
-	struct SSGISettings
+	struct RadianceCascadesSettings
 	{
-		uint Enabled;
-		uint EnableIL;
 		uint ReplaceAmbient;
-		float AOPower;
-		float ILSaturation;
-		float3 pad0;
+		float AmbientKept;
+		float2 pad;
 	};
 
 #if defined(SNOW_COVER) && (defined(PSHADER) || defined(COMPUTESHADER))
@@ -731,7 +728,7 @@ namespace SharedData
 		// distant water freezes from the seasonal snow line, the sea never does
 		uint FarIce;
 		float SeaHeight;
-		float pad;
+		float IceAltitude;
 
 		// one bit per land map block, set once the block holds the cell the grid has there
 		uint4 ValidBlocks[2];
@@ -772,7 +769,7 @@ namespace SharedData
 		ViewAtmosphereSettings viewAtmosphereSettings;
 		ProceduralSunSettings proceduralSunSettings;
 		ProceduralNightSkySettings proceduralNightSkySettings;
-		SSGISettings ssgiSettings;
+		RadianceCascadesSettings radianceCascadesSettings;
 #if defined(SNOW_COVER) && (defined(PSHADER) || defined(COMPUTESHADER))
 		SnowCoverSettings snowCoverSettings;
 		IceCoverSettings iceCoverSettings;

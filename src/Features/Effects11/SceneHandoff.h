@@ -14,7 +14,7 @@ namespace E11Handoff
 		CloudShadows,
 		HeightFog,
 		PhysicalSky,
-		SSGI,
+		RadianceCascades,
 		Count
 	};
 

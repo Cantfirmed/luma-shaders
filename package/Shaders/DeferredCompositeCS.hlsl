@@ -40,12 +40,31 @@ SamplerState LinearSampler : register(s0);
 #	include "Skylighting/Skylighting.hlsli"
 #endif
 
-#if defined(SSGI)
-Texture2D<float4> SsgiTexture : register(t10);
-
+#if defined(RADIANCE_CASCADES)
 float GetSpecularOcclusionFromAmbientOcclusion(float NdotV, float ao, float roughness)
 {
 	return saturate(pow(abs(NdotV + ao), exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
+}
+
+// Radiance Cascades GI at full resolution: rgb irradiance / pi (linear), AO in w. Bound only while
+// it lights the scene; an unbound slot reports zero size, which turns the whole path off.
+Texture2D<float4> RcTexture : register(t10);
+
+bool RcActive()
+{
+	uint w, h;
+	RcTexture.GetDimensions(w, h);
+	return w > 0;
+}
+
+// Visibility of the game's ambient traced by Radiance Cascades; bound only while it stands in for the AO there.
+Texture2D<unorm float3> RcAmbientTexture : register(t11);
+
+bool RcAmbientActive()
+{
+	uint w, h;
+	RcAmbientTexture.GetDimensions(w, h);
+	return w > 0;
 }
 
 bool IsSkinMask(float2 mask)
@@ -53,16 +72,12 @@ bool IsSkinMask(float2 mask)
 	return mask.x > 0.0 && mask.y < 1.5;
 }
 
-float SampleSSGIAO(uint2 pixCoord)
-{
-	return saturate(SsgiTexture[pixCoord].w);
-}
-
-float SampleSSGIAOSkin(uint2 pixCoord)
+float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 {
 	const int2 maxCoord = int2(SharedData::BufferDim.xy) - 1;
 	const float centerDepth = SharedData::GetScreenDepth(DepthTexture[pixCoord]);
-	float ao = 0.0;
+	float4 sum = 0.0;
+	ambient = 0.0;
 	float totalWeight = 0.0;
 	[unroll] for (int y = -3; y <= 3; y += 3)
 	{
@@ -71,11 +86,13 @@ float SampleSSGIAOSkin(uint2 pixCoord)
 			const int2 tap = clamp(int2(pixCoord) + int2(x, y), 0, maxCoord);
 			const float difference = abs(SharedData::GetScreenDepth(DepthTexture[tap]) - centerDepth) / max(centerDepth * 0.01, 1.0);
 			const float weight = exp2(-difference * difference) * (IsSkinMask(MasksTexture[tap].xy) ? 1.0 : 0.05);
-			ao += SampleSSGIAO(tap) * weight;
+			sum += RcTexture[tap] * weight;
+			ambient += RcAmbientTexture[tap] * weight;
 			totalWeight += weight;
 		}
 	}
-	return ao / max(totalWeight, EPSILON_DIVISION);
+	ambient /= max(totalWeight, EPSILON_DIVISION);
+	return sum / max(totalWeight, EPSILON_DIVISION);
 }
 #endif
 
@@ -133,15 +150,15 @@ float SampleSSGIAOSkin(uint2 pixCoord)
 	const bool hasReflectance = any(reflectance > 0.0);
 #endif
 
+#if defined(RADIANCE_CASCADES)
+	const bool rcActive = depth != 1.0 && RcActive();
+#endif
+
 #if defined(SKYLIGHTING)
 	float3 positionMS = positionWS.xyz;
 	bool needsSkylighting = false;
 #	if defined(DYNAMIC_CUBEMAPS)
 	needsSkylighting = hasReflectance;
-#	endif
-#	if defined(SSGI) && defined(IBL)
-	if (SharedData::ssgiSettings.Enabled != 0 && SharedData::ssgiSettings.ReplaceAmbient == 0 && SharedData::iblSettings.EnableIBL)
-		needsSkylighting = true;
 #	endif
 	sh2 skylightingSH = 0;
 	// Normal-biased, like forward Lighting.hlsl: a reflection-vector bias slides along grazing surfaces and shows the probe grid.
@@ -149,70 +166,46 @@ float SampleSSGIAOSkin(uint2 pixCoord)
 		skylightingSH = Skylighting::Sample(positionMS, normalWS);
 #endif
 
-	float ssgiAo = 1.0;
+	float ao = 1.0;
 
-#if defined(SSGI)
-	if (depth != 1.0 && SharedData::ssgiSettings.Enabled != 0) {
-		ssgiAo = IsSkinMask(MasksTexture[dispatchID.xy].xy) ? SampleSSGIAOSkin(dispatchID.xy) : SampleSSGIAO(dispatchID.xy);
-		if (SharedData::ssgiSettings.ReplaceAmbient == 0)
-			ssgiAo = pow(max(ssgiAo, EPSILON_DIVISION), SharedData::ssgiSettings.AOPower);
-
+#if defined(RADIANCE_CASCADES)
+	float4 rc = float4(0.0, 0.0, 0.0, 1.0);
+	if (rcActive) {
+		float3 tracedAmbient = RcAmbientTexture[dispatchID.xy];
+		[branch] if (IsSkinMask(MasksTexture[dispatchID.xy].xy))
+			rc = SampleRcSkin(dispatchID.xy, tracedAmbient);
+		else
+			rc = RcTexture[dispatchID.xy];
+		float3 linAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
 		// Masks2.x stores 1 - vertexAO (Lighting.hlsl only); cleared to 0 for
 		// pixels with no vertex AO contribution, so vertexAO defaults to 1.
 		float vertexAO = 1.0 - Masks2Texture[dispatchID.xy].x;
-		ssgiAo = saturate(ssgiAo / max(vertexAO, EPSILON_DIVISION));
-
-		float3 linAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
-		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
-
-		if (SharedData::ssgiSettings.ReplaceAmbient != 0) {
-			linDiffuseColor *= sqrt(multiBounceSSGIAo);
-		} else {
-			float3 directionalAmbientColor = 0;
-
-#	if defined(IBL)
-			if (SharedData::iblSettings.EnableIBL) {
-				float3 vanillaDALC = Color::Ambient(max(0, SharedData::GetAmbient(normalWS)));
-
-#		if defined(SKYLIGHTING)
-				float skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, normalWS, Skylighting::GetFadeOutFactor(positionMS));
-				directionalAmbientColor = ImageBasedLighting::GetDiffuseIBLOccluded(vanillaDALC, -normalWS, skylightingDiffuse, positionWS.xyz) * albedo;
-#		else
-				directionalAmbientColor = ImageBasedLighting::GetDiffuseIBL(vanillaDALC, -normalWS, positionWS.xyz) * albedo;
-#		endif
-
-				directionalAmbientColor = Color::RGBToYCoCg(directionalAmbientColor);
-				directionalAmbientColor.x = MasksTexture[dispatchID.xy].z;
-				directionalAmbientColor = Color::YCoCgToRGB(directionalAmbientColor);
-				directionalAmbientColor = max(0, directionalAmbientColor);
-			} else
-#	endif
-			{
-				directionalAmbientColor = Color::Ambient(max(0, SharedData::GetAmbient(normalWS)));
-				directionalAmbientColor *= albedo;
-
-				directionalAmbientColor = Color::RGBToYCoCg(directionalAmbientColor);
-				directionalAmbientColor.x = MasksTexture[dispatchID.xy].z;
-				directionalAmbientColor = Color::YCoCgToRGB(directionalAmbientColor);
-				directionalAmbientColor = max(0, directionalAmbientColor);
-			}
-
-			float maxScale = 1.0;
-			if (directionalAmbientColor.x > 0.0)
-				maxScale = min(maxScale, diffuseColor.x / directionalAmbientColor.x);
-			if (directionalAmbientColor.y > 0.0)
-				maxScale = min(maxScale, diffuseColor.y / directionalAmbientColor.y);
-			if (directionalAmbientColor.z > 0.0)
-				maxScale = min(maxScale, diffuseColor.z / directionalAmbientColor.z);
-			directionalAmbientColor *= maxScale;
-
-			diffuseColor = max(0.0, diffuseColor - directionalAmbientColor);
-			diffuseColor = ColorManagement::SceneColor::ScaleByLinear(diffuseColor, sqrt(multiBounceSSGIAo));
-
-			directionalAmbientColor = ColorManagement::SceneColor::ScaleByLinear(directionalAmbientColor, multiBounceSSGIAo);
-			diffuseColor += directionalAmbientColor;
-			linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor);
+		ao = saturate(rc.a / max(vertexAO, EPSILON_DIVISION));
+		float3 multiBounceAo = MultiBounceAO(linAlbedo, ao);
+		// Replace Ambient: the cascades supply the bounced light themselves, so the ambient gets the plain
+		// traced visibility and only the kept share of the game's term.
+		const bool replaceAmbient = SharedData::radianceCascadesSettings.ReplaceAmbient != 0;
+		float3 ambientVisibility = replaceAmbient ? ao : multiBounceAo;
+		[branch] if (RcAmbientActive())
+		{
+			float tracedLuminance = max(Color::RGBToLuminance(tracedAmbient), EPSILON_DIVISION);
+			float tracedVisibility = saturate(tracedLuminance / max(vertexAO, EPSILON_DIVISION));
+			ambientVisibility = min(1.0, (replaceAmbient ? tracedVisibility : MultiBounceAO(linAlbedo, tracedVisibility)) * (tracedAmbient / tracedLuminance));
 		}
+		if (replaceAmbient)
+			ambientVisibility *= SharedData::radianceCascadesSettings.AmbientKept;
+
+		// The ambient's share of the diffuse target is its luminance (Masks.z) over the target's, split off with the target's own colour so no chroma is left behind as direct light.
+		const float diffuseLuma = Color::RGBToYCoCg(diffuseColor).x;
+		const float ambientShare = diffuseLuma > 0.0 ? saturate(MasksTexture[dispatchID.xy].z / diffuseLuma) : 0.0;
+		float3 directionalAmbientColor = diffuseColor * ambientShare;
+		diffuseColor -= directionalAmbientColor;
+		directionalAmbientColor = ColorManagement::SceneColor::ScaleByLinear(directionalAmbientColor, ambientVisibility);
+		diffuseColor += directionalAmbientColor;
+		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor);
+
+		// Radiance Cascades' indirect light, after the AO above: its trace already accounts for occlusion.
+		linDiffuseColor += rc.rgb * linAlbedo;
 	}
 #endif
 
@@ -257,7 +250,7 @@ float SampleSSGIAOSkin(uint2 pixCoord)
 #		endif
 			} else {
 				// Mode 0/1: IBL ratio-based
-				float3 ratio = ImageBasedLighting::GetIBLRatio();
+				float3 ratio = ImageBasedLighting::GetCachedIBLRatio();
 				envSpecular = ColorManagement::SceneToLinear(envSample * ratio) * SharedData::iblSettings.EnvIBLScale;
 				skySpecular = ColorManagement::SceneToLinear(max(0, fullSample - envSample)) * SharedData::iblSettings.SkyIBLScale;
 #		if defined(SKYLIGHTING)
@@ -307,9 +300,13 @@ float SampleSSGIAOSkin(uint2 pixCoord)
 #	endif
 		}
 
-#	if defined(SSGI)
-		if (SharedData::ssgiSettings.Enabled != 0)
-			finalIrradiance *= GetSpecularOcclusionFromAmbientOcclusion(saturate(dot(normalWS, V)), ssgiAo, roughness);
+#	if defined(RADIANCE_CASCADES)
+		if (rcActive)
+			finalIrradiance *= GetSpecularOcclusionFromAmbientOcclusion(saturate(dot(normalWS, V)), ao, roughness);
+#		if defined(INTERIOR)
+		// metals have no diffuse albedo: the gathered light reaches them through their reflectance, in place of the same share of the ambient
+		finalIrradiance = max(finalIrradiance, finalIrradiance * SharedData::radianceCascadesSettings.AmbientKept + rc.rgb);
+#		endif
 #	endif
 
 		color += reflectance * finalIrradiance;

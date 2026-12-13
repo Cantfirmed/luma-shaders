@@ -68,12 +68,6 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing", "Color Grading and Tone Mapping", "currentTonemapper" },
 		{ "PostProcessing", "Color Grading and Tone Mapping", "tonemapParams" },
 		{ "PostProcessing", "Motion Blur", "VelocityScale" },
-		// Shader defines: a change recompiles every SSGI compute shader on the render thread.
-		{ "ScreenSpaceGI", "HalfRes" },
-		{ "ScreenSpaceGI", "QuarterRes" },
-		{ "ScreenSpaceGI", "EnableGI" },
-		{ "ScreenSpaceGI", "ProbeGI" },
-		{ "ScreenSpaceGI", "ProbeSlices" },
 		// Debug section: backend log verbosity, read only at startup
 		{ "Upscaling", "streamlineLogLevel" },
 		{ "VolumetricLighting" },
@@ -87,8 +81,11 @@ namespace SceneSettingsPolicy
 		{ "LinearLighting" },
 		{ "PhysicalSky" },
 		{ "PostProcessing" },
-		{ "ScreenSpaceGI" },
+		{ "RadianceCascades" },
 		{ "ScreenSpaceShadows" },
+		// Sky north only: the rest of Sky Sync (sun path, moon light, shadow fades) stays global.
+		{ "SkySync", "OverrideSkyNorth" },
+		{ "SkySync", "SkyNorthAngle" },
 		{ "SubsurfaceScattering" },
 	};
 
@@ -101,7 +98,7 @@ namespace SceneSettingsPolicy
 		{ "PostProcessing" },
 		{ "ProceduralNightSky" },
 		{ "ProceduralSun" },
-		{ "ScreenSpaceGI" },
+		{ "RadianceCascades" },
 		{ "ScreenSpaceShadows" },
 		{ "Skylighting" },
 		{ "SubsurfaceScattering" },

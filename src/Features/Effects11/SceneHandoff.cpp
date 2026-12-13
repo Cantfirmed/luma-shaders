@@ -15,7 +15,7 @@ namespace E11Handoff
 			"CloudShadows",
 			"ExponentialHeightFog",
 			"PhysicalSky",
-			"ScreenSpaceGI"
+			"RadianceCascades"
 		};
 
 		/** @brief An Effects 11 setting a feature replaces; an empty key covers its whole category. */
@@ -37,8 +37,8 @@ namespace E11Handoff
 			E11Setting{ Feature::HeightFog, "ENVIRONMENT", "FogCurveMultiplier" },
 			E11Setting{ Feature::HeightFog, "ENVIRONMENT", "FogColorFilter" },
 			E11Setting{ Feature::HeightFog, "ENVIRONMENT", "FogColorFilterAmount" },
-			E11Setting{ Feature::SSGI, "SSAO_SSIL", {} },
-			E11Setting{ Feature::SSGI, "EFFECT", "EnableAmbientOcclusion" },
+			E11Setting{ Feature::RadianceCascades, "SSAO_SSIL", {} },
+			E11Setting{ Feature::RadianceCascades, "EFFECT", "EnableAmbientOcclusion" },
 		};
 
 		/** @brief Whether CS replaces this feature's E11 settings. */
@@ -85,7 +85,9 @@ namespace E11Handoff
 		for (size_t i = 0; i < kShortNames.size(); ++i) {
 			bool handedOff = false;
 			if (sceneControl.is_object()) {
-				const auto entry = sceneControl.find(std::string(kShortNames[i]));
+				auto entry = sceneControl.find(std::string(kShortNames[i]));
+				if (entry == sceneControl.end() && static_cast<Feature>(i) == Feature::RadianceCascades)
+					entry = sceneControl.find("ScreenSpaceGI");
 				handedOff = entry != sceneControl.end() && entry->is_boolean() && entry->get<bool>();
 			}
 			globals::features::effects11.SetHandedOff(static_cast<Feature>(i), handedOff);
