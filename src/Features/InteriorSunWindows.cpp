@@ -830,6 +830,18 @@ void InteriorSun::PostShadowMaps()
 	BindReceivers(entries);
 }
 
+void InteriorSun::SetVolumetricWindowEntries(const bool bind) const
+{
+	if (!windows.receiverBound)
+		return;
+	// Physical Sky uses the same compute slots, so the entries stay bound only for this dispatch.
+	for (size_t i = 0; i < kCascadeCount; ++i) {
+		const auto& cascade = windows.cascades[i];
+		ID3D11ShaderResourceView* entry = bind && cascade.written ? cascade.srv.get() : nullptr;
+		globals::d3d::context->CSSetShaderResources(kReceiverSlots[i], 1, &entry);
+	}
+}
+
 void InteriorSun::OnSceneTransitionReset(bool)
 {
 	windows.preview.reset();

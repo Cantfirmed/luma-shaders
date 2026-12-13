@@ -304,6 +304,8 @@ void VolumetricLighting::SetDimensionsCB() const
 
 void VolumetricLighting::SetGenerateResources(const bool bind) const
 {
+	globals::features::interiorSun.SetVolumetricWindowEntries(bind);
+
 	const auto& physicalSky = globals::features::physicalSky;
 	if (!physicalSky.loaded)
 		return;

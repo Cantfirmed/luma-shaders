@@ -159,6 +159,8 @@ public:
 	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
 	/** @brief Scales the game's volumetric lighting intensity after Sky::UpdateColors blends it for the frame. */
 	void OnSkyUpdateColors();
+	/** @brief Binds (or clears, when \p bind is false) this frame's window entry maps for the volumetric lighting generate pass. */
+	void SetVolumetricWindowEntries(bool bind) const;
 	/** @brief Notes that the weather update wrote the game's volumetric lighting. */
 	void OnSkyUpdateWeather(const RE::Sky* sky);
 	virtual bool IsCore() const override { return true; };

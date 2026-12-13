@@ -95,7 +95,7 @@ public:
 	RE::BSImagespaceShader* GetOrCreateBlurVCS(RE::BSComputeShader* computeShader);
 	/** @brief Binds the screen dimensions constant buffer to compute shader slot 1. */
 	void SetDimensionsCB() const;
-	/** @brief Binds (or clears, when \p bind is false) the Physical Sky cloud shadow inputs of the generate pass. */
+	/** @brief Binds (or clears, when \p bind is false) the interior window entry maps and Physical Sky cloud shadow inputs of the generate pass. */
 	void SetGenerateResources(bool bind) const;
 	/**
 	 * @brief Calculates the thread group counts for the horizontal blur dispatch.

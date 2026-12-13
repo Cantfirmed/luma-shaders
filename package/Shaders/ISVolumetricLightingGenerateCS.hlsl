@@ -20,6 +20,7 @@ RWTexture3D<float> DensityRW : register(u0);
 #	include "Common/SharedData.hlsli"
 
 #	include "Common/ShadowSampling.hlsli"
+#	include "Common/WindowShadow.hlsli"
 
 #	if defined(PHYSICAL_SKY)
 #		include "PhysicalSky/Common.hlsli"
@@ -49,6 +50,55 @@ cbuffer PerTechnique : register(b0)
 	float DensityContribution : packoffset(c23.z);
 }
 
+// Interiors average several points per cell, so a narrow window shaft is not missed between cell centers.
+static const uint InteriorCellSampleCount = 4;
+static const float3 InteriorCellOffsets[InteriorCellSampleCount] = {
+	float3(-3, -1, -2) / 8,
+	float3(3, 1, -2) / 8,
+	float3(1, -3, 2) / 8,
+	float3(-1, 3, 2) / 8
+};
+
+float SunVisibility(float3 positionWS, float shadowMapDepth)
+{
+	bool lit = !SharedData::InInterior;
+	if (EndSplitDistances.z >= shadowMapDepth) {
+		uint cascadeIndex = ShadowMapCount >= 3.0f && shadowMapDepth > EndSplitDistances.y ? 2 : shadowMapDepth > EndSplitDistances.x ? 1 :
+		                                                                                                                                0;
+		float shadowMapThreshold = cascadeIndex == 0 ? 0.01f : 0.0f;
+		float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
+
+		float3 positionLS = mul(transpose(lightProjectionMatrix), float4(positionWS, 1)).xyz;
+		// Matches the window test of the surface lighting; unbound entry maps count as fully open.
+		lit = !SharedData::InInterior || WindowShadow::Visibility(cascadeIndex, positionLS, false) > 0.0;
+
+		[branch] if (lit)
+		{
+			float shadowMapValue = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascadeIndex), 0);
+			lit = shadowMapValue >= positionLS.z - shadowMapThreshold;
+
+			if (EnableShadowCasting < 0.5) {
+				float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
+				lit = lit && shadowMapVLValue >= positionLS.z - shadowMapThreshold;
+			}
+		}
+	}
+	return lit;
+}
+
+float InteriorSunCoverage(float3 cellCenter)
+{
+	float coverage = 0;
+	[unroll] for (uint i = 0; i < InteriorCellSampleCount; ++i)
+	{
+		float3 sampleUv = saturate(cellCenter + InteriorCellOffsets[i] * rcp(TextureDimensions.xyz));
+		float depth = InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, sampleUv.z, 0);
+		float4 positionWS = mul(CameraViewProjInverse, float4(2 * sampleUv.x - 1, 1 - 2 * sampleUv.y, depth, 1));
+		coverage += SunVisibility(positionWS.xyz * rcp(positionWS.w), depth);
+	}
+	return coverage / InteriorCellSampleCount;
+}
+
 [numthreads(32, 32, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
 	const float3 StepCoefficients[] = {
 		{ 0, 0, 0 },
@@ -74,21 +124,19 @@ cbuffer PerTechnique : register(b0)
 
 	float shadowMapDepth = positionCSShifted.z;
 
-	bool noShadow = !SharedData::InInterior;
-	if (EndSplitDistances.z >= shadowMapDepth) {
-		uint cascadeIndex = ShadowMapCount >= 3.0f && shadowMapDepth > EndSplitDistances.y ? 2 : shadowMapDepth > EndSplitDistances.x ? 1 :
-		                                                                                                                                0;
-		float shadowMapThreshold = cascadeIndex == 0 ? 0.01f : 0.0f;
-		float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
-
-		float3 positionLS = mul(transpose(lightProjectionMatrix), float4(positionWS.xyz, 1)).xyz;
-		float shadowMapValue = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascadeIndex), 0);
-		noShadow = shadowMapValue >= positionLS.z - shadowMapThreshold;
-
-		if (EnableShadowCasting < 0.5) {
-			float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
-			noShadow = noShadow & shadowMapVLValue >= positionLS.z - shadowMapThreshold;
+	float shadowContribution;
+	[branch] if (SharedData::InInterior && SharedData::HasDirectionalShadows)
+	{
+		shadowContribution = InteriorSunCoverage(normalizedCoordinates);
+		[branch] if (shadowContribution == 0.0)
+		{
+			DensityRW[dispatchID.xyz] = 0.0;
+			return;
 		}
+	}
+	else
+	{
+		shadowContribution = SunVisibility(positionWS.xyz, shadowMapDepth);
 	}
 
 	float3 noiseUv = 0.0125 * (InverseDensityScale * (positionWS.xyz + WindInput));
@@ -99,8 +147,6 @@ cbuffer PerTechnique : register(b0)
 	float LdotN = dot(normalize(-positionWS.xyz), DirLightDirection);
 	float phaseFactor = (1 - PhaseScattering * PhaseScattering) * rcp(4 * Math::PI * (1 - LdotN * PhaseScattering));
 	float phaseContribution = lerp(1, phaseFactor, PhaseContribution);
-
-	float shadowContribution = noShadow;
 
 #	if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
 	shadowContribution *= sqrt(ShadowSampling::GetWorldShadow(positionWS.xyz, PosAdjust));
