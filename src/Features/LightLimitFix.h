@@ -149,6 +149,10 @@ public:
 	static constexpr float LOCAL_SHADOW_MOVED_SCORE = 100000.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_THRESHOLD = 12.0f;
 	static constexpr float LOCAL_SHADOW_MOVE_RADIUS_FRACTION = 0.02f;
+	/// Furthest the game moves a pulsing light per unit of movement amplitude: the peak length of (cos, sin, sin * cos), sqrt(1.25). Flicker peaks at sqrt(0.75).
+	static constexpr float LOCAL_SHADOW_FLICKER_REACH = 1.1180340f;
+	/// Float precision of world positions far from the origin, in game units.
+	static constexpr float LOCAL_SHADOW_FLICKER_TOLERANCE = 1.0f;
 	static constexpr float LOCAL_SHADOW_STATIC_IMPORTANCE_BASE = 0.25f;
 	static constexpr float LOCAL_SHADOW_ACTOR_MAX_SPEED = 64.0f;
 	static constexpr float LOCAL_SHADOW_ACTOR_REST_SPEED = 0.5f;
@@ -210,6 +214,10 @@ public:
 		float actorImportance = 0.0f;
 		float actorSpeed = 0.0f;
 		float intervalEma = 1.0f;
+		/** @brief How far the game's flicker or pulse moves the light around its parent node, per unit of parent scale; 0 when it stays put. */
+		float flickerAmplitude = 0.0f;
+		/** @brief The shadow renders from the parent node instead of the moving light. */
+		bool pinned = false;
 		bool hidden = false;
 		bool dynamic = false;
 		float4x4 shadowProj{};
@@ -431,6 +439,11 @@ public:
 	 * @return The result the engine should see.
 	 */
 	bool FilterLocalShadowCaster(RE::BSShadowLight* a_light, const RE::NiCamera* a_camera, bool a_result);
+	/** @brief Runs the engine's UpdateCamera with a flickering light held at its resting position, so its shadow does not jitter. */
+	template <class Func>
+	bool UpdateLocalShadowCamera(Func& a_func, RE::BSShadowLight* a_light, const RE::NiCamera* a_camera);
+	/** @brief Movement amplitude of a light the game flickers or pulses, else 0. */
+	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
 	void CopyLocalShadowMaps();
 	/** @brief Binds the local shadow cache and projection buffer for pixel shaders. */
