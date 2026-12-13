@@ -411,6 +411,24 @@ public:
 	 */
 	void UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass);
 
+	/** @brief Pixel shaders of the current Lighting technique, with and without snow cover. */
+	struct LightingVariant
+	{
+		RE::BSShader* shader = nullptr;
+		uint32_t noSnowDescriptor = 0;
+		bool requested = false;
+		ID3D11PixelShader* full = nullptr;
+		ID3D11PixelShader* noSnow = nullptr;
+		ID3D11PixelShader* bound = nullptr;
+	};
+	LightingVariant lightingVariant;
+
+	/** @brief Resets the variant for a technique that was just bound. */
+	void BeginLightingVariant(RE::BSShader* a_shader);
+
+	/** @brief Binds the shader without snow cover for passes that skip snow, and the full one for the rest. */
+	void UpdateLightingVariant();
+
 	/** @brief Bitflags describing extra shader-specific properties. */
 	enum class ExtraShaderDescriptors : uint32_t
 	{
@@ -454,6 +472,7 @@ public:
 	};
 
 	bool inWorld = false;
+	bool worldRenderedThisFrame = false;  ///< Main_RenderWorld ran since the last Reset
 	bool activeReflections = false;
 
 	// Cached menu open states, updated once per frame in Reset().

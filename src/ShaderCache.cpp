@@ -20,6 +20,7 @@
 
 #include "Features/DynamicCubemaps.h"
 #include "Features/RenderDoc.h"
+#include "Features/SnowCover.h"
 #include "Features/TreeWind.h"
 
 #include "Plugin.h"
@@ -186,7 +187,8 @@ namespace SIE
 		static void GetLightingShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			static REL::Relocation<void(uint32_t, D3D_SHADER_MACRO*)> VanillaGetLightingShaderDefines(RELOCATION_ID(101631, 108698));
-			VanillaGetLightingShaderDefines(descriptor, defines.data());
+			const bool noSnowCover = (descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::NoSnowCover)) != 0;
+			VanillaGetLightingShaderDefines(descriptor & ~static_cast<uint32_t>(ShaderCache::LightingShaderFlags::NoSnowCover), defines.data());
 
 			size_t lastIndex = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; }) - defines.begin();
 
@@ -210,6 +212,9 @@ namespace SIE
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
+				if (noSnowCover && feature == &globals::features::snowCover) {
+					continue;
+				}
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Lighting)) {
 					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
 					auto options = feature->GetShaderDefineOptions();
@@ -2386,6 +2391,31 @@ namespace SIE
 		});
 	}
 
+	uint32_t ShaderCache::GetNoSnowCoverDescriptor(uint32_t descriptor)
+	{
+		using Flags = LightingShaderFlags;
+		using Techniques = LightingShaderTechniques;
+		constexpr uint32_t excluded = static_cast<uint32_t>(Flags::Skinned) | static_cast<uint32_t>(Flags::WorldMap) | static_cast<uint32_t>(Flags::FurShells) | static_cast<uint32_t>(Flags::FurShellsDepth) | static_cast<uint32_t>(Flags::NoSnowCover);
+		if (!globals::features::snowCover.loaded || (descriptor & static_cast<uint32_t>(Flags::Deferred)) == 0 || (descriptor & excluded) != 0) {
+			return 0;
+		}
+		switch (GetLightingTechnique(descriptor)) {
+		// compiled without snow cover already
+		case Techniques::Facegen:
+		case Techniques::FacegenRGBTint:
+		case Techniques::Hair:
+		case Techniques::Eye:
+		// land always takes snow
+		case Techniques::MTLand:
+		case Techniques::MTLandLODBlend:
+		case Techniques::LODLand:
+		case Techniques::LODLandNoise:
+			return 0;
+		default:
+			return descriptor | static_cast<uint32_t>(Flags::NoSnowCover);
+		}
+	}
+
 	RE::BSGraphics::ComputeShader* ShaderCache::GetComputeShader(const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
@@ -2477,6 +2507,7 @@ namespace SIE
 			*globals::game::currentPixelShader = nullptr;
 		state->customVertexShader = nullptr;
 		state->customPixelShader = nullptr;
+		state->lightingVariant = {};
 		{
 			std::lock_guard lockGuardV(vertexShadersMutex);
 			for (auto& shaders : vertexShaders) {

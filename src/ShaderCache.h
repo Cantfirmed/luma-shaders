@@ -554,6 +554,8 @@ namespace SIE
 		RE::BSGraphics::PixelShader* GetPixelShader(const RE::BSShader& shader,
 			uint32_t descriptor, bool a_precompile = false);
 		bool HasPixelShaders(RE::BSShader::Type type, std::span<const uint32_t> descriptors);
+		/** @brief Returns the descriptor of a Lighting pixel shader compiled without snow cover, or 0 when it gets none. */
+		static uint32_t GetNoSnowCoverDescriptor(uint32_t descriptor);
 		RE::BSGraphics::ComputeShader* GetComputeShader(const RE::BSShader& shader,
 			uint32_t descriptor);
 
@@ -772,7 +774,9 @@ namespace SIE
 			DoAlphaTest = 1 << 20,
 			Snow = 1 << 21,
 			CharacterLight = 1 << 22,
-			AdditionalAlphaMask = 1 << 23
+			AdditionalAlphaMask = 1 << 23,
+			// bits 24 to 29 hold the technique
+			NoSnowCover = 1 << 30
 		};
 
 		enum class BloodSplatterShaderTechniques

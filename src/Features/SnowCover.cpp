@@ -1049,6 +1049,11 @@ bool SnowCover::IsBuilding(RE::TESObjectREFR* reference)
 	return building;
 }
 
+bool SnowCover::IsSkipped() const
+{
+	return !active.load(std::memory_order_relaxed) || !perFrame.wsettings.EnableSnowCover || (globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowInactive)) != 0;
+}
+
 bool SnowCover::IsSnowFree(const RE::BSRenderPass* pass, uint32_t flags) const
 {
 	using Material = RE::BSShaderMaterial::Feature;

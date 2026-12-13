@@ -94,6 +94,9 @@ public:
 
 	double refreshRate = 0;
 
+	/// The last presented frame showed the loading screen and no world.
+	bool lastPresentWasLoadingScreen = false;
+
 	DXGISwapChainProxy* swapChainProxy = nullptr;
 
 	void CreateD3D12Device(IDXGIAdapter* a_adapter);

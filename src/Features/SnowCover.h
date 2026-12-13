@@ -239,6 +239,8 @@ public:
 	void SaveUserFire(const std::string& a_model, std::optional<float> a_radius);
 	void DrawFireModels();
 	void UpdateGrassPassFlags(const float* a_lo, const float* a_hi, float a_padding);
+	/** @brief Returns whether the current pass gets no snow at all. */
+	bool IsSkipped() const;
 
 	PerFrame GetCommonBufferData(bool inWorld);
 

@@ -31,6 +31,7 @@
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
 #include "Features/Skylighting.h"
+#include "Features/SnowCover.h"
 #include "Features/SnowDeformation.h"
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
@@ -68,6 +69,43 @@ void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 	if (alphaProperty && alphaProperty->GetAlphaBlending() &&
 		alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne) {
 		permutationData.ExtraShaderDescriptor |= additiveLighting;
+	}
+}
+
+void State::BeginLightingVariant(RE::BSShader* a_shader)
+{
+	lightingVariant = {};
+	if (!customPixelShader || a_shader->shaderType.get() != RE::BSShader::Type::Lighting || !globals::shaderCache->IsAsync()) {
+		return;
+	}
+	const uint32_t noSnowDescriptor = SIE::ShaderCache::GetNoSnowCoverDescriptor(modifiedPixelDescriptor);
+	if (noSnowDescriptor == 0) {
+		return;
+	}
+	lightingVariant.shader = a_shader;
+	lightingVariant.noSnowDescriptor = noSnowDescriptor;
+	lightingVariant.full = reinterpret_cast<ID3D11PixelShader*>(customPixelShader->shader);
+	lightingVariant.bound = lightingVariant.full;
+}
+
+void State::UpdateLightingVariant()
+{
+	auto& variant = lightingVariant;
+	if (!variant.shader) {
+		return;
+	}
+	const bool skipped = globals::features::snowCover.IsSkipped();
+	if (skipped && !variant.requested) {
+		variant.requested = true;
+		// the full shader stays bound until this one is compiled
+		if (auto* pixelShader = globals::shaderCache->GetPixelShader(*variant.shader, variant.noSnowDescriptor)) {
+			variant.noSnow = reinterpret_cast<ID3D11PixelShader*>(pixelShader->shader);
+		}
+	}
+	auto* target = skipped && variant.noSnow ? variant.noSnow : variant.full;
+	if (target != variant.bound) {
+		globals::d3d::context->PSSetShader(target, nullptr, 0);
+		variant.bound = target;
 	}
 }
 
@@ -397,6 +435,7 @@ void State::Reset()
 	lastPixelDescriptor = 0;
 	lastVertexDescriptor = 0;
 	std::memset(&permutationDataPrevious, 0xFF, sizeof(PermutationCB));
+	worldRenderedThisFrame = false;
 	frameCount++;
 	tonemapOwner.reset();
 	postProcessingFallback = false;

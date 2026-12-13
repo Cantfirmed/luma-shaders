@@ -3,6 +3,7 @@
 #include <FidelityFX/api/include/dx12/ffx_api_dx12.hpp>
 #include <dxgi1_6.h>
 
+#include "../../State.h"
 #include "../HDRDisplay.h"
 #include "../ScreenshotFeature.h"
 #include "../Upscaling.h"
@@ -218,6 +219,21 @@ HRESULT DX12SwapChain::ResizeBuffers(UINT bufferCount, UINT width, UINT height, 
 HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 {
 	auto& upscaling = globals::features::upscaling;
+
+	// The first world frame after a loading screen can still hold the loading screen's image, which frame generation
+	// would blend into the world. The game has it faded to black then, so present it black without a generated frame.
+	if (!(Flags & DXGI_PRESENT_TEST)) {
+		const auto* state = globals::state;
+		if (lastPresentWasLoadingScreen && state->worldRenderedThisFrame) {
+			const auto fader = globals::game::ui->GetMenu<RE::FaderMenu>();
+			if (fader && fader->GetRuntimeData().isActive) {
+				constexpr float black[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+				d3d11Context->ClearRenderTargetView(swapChainBufferWrapped->rtv, black);
+				upscaling.frameGenerationPrepared = false;
+			}
+		}
+		lastPresentWasLoadingScreen = state->isLoadingMenuOpen && !state->worldRenderedThisFrame;
+	}
 
 	// Scale UI brightness BEFORE fence sync so the D3D11 UIBrightnessCS dispatch
 	// is covered by the D3D11→D3D12 fence. Without this, FidelityFX may read
