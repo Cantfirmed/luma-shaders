@@ -1,4 +1,5 @@
 ﻿#include "InteriorSun.h"
+#include "Effects11.h"
 #include "I18n/I18n.h"
 #include "InteriorSunOpenings.h"
 #include "RE/B/BSVolumetricLightingRenderData.h"
@@ -15,6 +16,9 @@ namespace
 	constexpr float kWindowGlowMin = 0.0f;
 	constexpr float kWindowGlowMax = 5.0f;
 	constexpr float kMaxIntensity = 5.0f;
+	constexpr float kMaxEffects11Intensity = 10.0f;
+	constexpr float kMinEffects11RangeFactor = 0.1f;
+	constexpr float kMaxEffects11RangeFactor = 10.0f;
 }
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -31,7 +35,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GlobalDirectionalIntensity,
 	InteriorDirectionalIntensity,
 	GlobalVolumetricIntensity,
-	InteriorVolumetricIntensity)
+	InteriorVolumetricIntensity,
+	OverrideEffects11Volumetrics,
+	Effects11VolumetricIntensity,
+	Effects11VolumetricRangeFactor,
+	Effects11VolumetricDesaturation,
+	Effects11VolumetricColorFilter,
+	Effects11VolumetricDisableDithering)
 
 void InteriorSun::DrawSettings()
 {
@@ -77,6 +87,27 @@ void InteriorSun::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("interior_volumetric_intensity"), "Volumetric Light"), &settings.InteriorVolumetricIntensity, 0.0f, kMaxIntensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", T(TKEY("interior_volumetric_intensity_tooltip"), "Multiplies Global Volumetric Light. Set this in a scene preset to tune the brightness of sunbeams in one interior."));
+
+	ImGui::SeparatorText(T(TKEY("effects11_controls"), "Effects 11 Controls"));
+	ImGui::Checkbox(T(TKEY("override_effects11_volumetrics"), "Override Effects 11 Volumetrics"), &settings.OverrideEffects11Volumetrics);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextWrapped("%s", T(TKEY("override_effects11_volumetrics_tooltip"), "Replaces the Effects 11 preset's Game Volumetric Rays settings with the values below in interiors with sun. Many presets turn these rays off indoors, which hides sunbeams from windows."));
+	{
+		Util::DisableGuard disabled(!settings.OverrideEffects11Volumetrics);
+		ImGui::SliderFloat(T(TKEY("effects11_volumetric_intensity"), "Intensity"), &settings.Effects11VolumetricIntensity, 0.0f, kMaxEffects11Intensity, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("effects11_volumetric_intensity_tooltip"), "Brightness of the sunbeams while an Effects 11 preset is active. Multiplies the Volumetric Light sliders above."));
+		ImGui::SliderFloat(T(TKEY("effects11_volumetric_range_factor"), "Range Factor"), &settings.Effects11VolumetricRangeFactor, kMinEffects11RangeFactor, kMaxEffects11RangeFactor, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("effects11_volumetric_range_factor_tooltip"), "Scales the sampling range factor of the weather's volumetric lighting."));
+		ImGui::SliderFloat(T(TKEY("effects11_volumetric_desaturation"), "Desaturation"), &settings.Effects11VolumetricDesaturation, -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("effects11_volumetric_desaturation_tooltip"), "Removes color from the sunbeams. Negative values add color."));
+		ImGui::ColorEdit3(T(TKEY("effects11_volumetric_color_filter"), "Color Filter"), &settings.Effects11VolumetricColorFilter.x, ImGuiColorEditFlags_Float);
+		ImGui::Checkbox(T(TKEY("effects11_volumetric_disable_dithering"), "Disable Dithering"), &settings.Effects11VolumetricDisableDithering);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("effects11_volumetric_disable_dithering_tooltip"), "Removes the game's noise from the sunbeams. Can show banding."));
+	}
 }
 
 void InteriorSun::LoadSettings(json& o_json)
@@ -89,6 +120,11 @@ void InteriorSun::LoadSettings(json& o_json)
 	settings.WindowGlowMultiplier = Util::ClampFinite(settings.WindowGlowMultiplier, Settings{}.WindowGlowMultiplier, kWindowGlowMin, kWindowGlowMax);
 	for (auto* intensity : { &settings.GlobalDirectionalIntensity, &settings.InteriorDirectionalIntensity, &settings.GlobalVolumetricIntensity, &settings.InteriorVolumetricIntensity })
 		*intensity = Util::ClampFinite(*intensity, 1.0f, 0.0f, kMaxIntensity);
+	settings.Effects11VolumetricIntensity = Util::ClampFinite(settings.Effects11VolumetricIntensity, Settings{}.Effects11VolumetricIntensity, 0.0f, kMaxEffects11Intensity);
+	settings.Effects11VolumetricRangeFactor = Util::ClampFinite(settings.Effects11VolumetricRangeFactor, Settings{}.Effects11VolumetricRangeFactor, kMinEffects11RangeFactor, kMaxEffects11RangeFactor);
+	settings.Effects11VolumetricDesaturation = Util::ClampFinite(settings.Effects11VolumetricDesaturation, Settings{}.Effects11VolumetricDesaturation, -1.0f, 1.0f);
+	for (auto* channel : { &settings.Effects11VolumetricColorFilter.x, &settings.Effects11VolumetricColorFilter.y, &settings.Effects11VolumetricColorFilter.z })
+		*channel = Util::ClampFinite(*channel, 1.0f, 0.0f, 1.0f);
 	if (gInteriorShadowDistance)
 		*gInteriorShadowDistance = settings.InteriorShadowDistance;
 }
@@ -103,7 +139,12 @@ void InteriorSun::OnSkyUpdateColors()
 	// colors also update without the weather, scaling then would stack
 	if (!std::exchange(volumetricLightingWritten, false))
 		return;
-	RE::BSVolumetricLightingRenderData::GetCurrentRenderData().intensity *= GetVolumetricIntensity();
+	auto& volumetricLighting = RE::BSVolumetricLightingRenderData::GetCurrentRenderData();
+	volumetricLighting.intensity *= GetVolumetricIntensity();
+	if (globals::features::effects11.enableEffect && OverridesEffects11Volumetrics()) {
+		volumetricLighting.intensity *= settings.Effects11VolumetricIntensity;
+		volumetricLighting.samplingRepartition.rangeFactor *= settings.Effects11VolumetricRangeFactor;
+	}
 }
 
 void InteriorSun::OnSkyUpdateWeather(const RE::Sky* sky)

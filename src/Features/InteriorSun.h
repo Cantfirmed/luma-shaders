@@ -70,6 +70,12 @@ public:
 		float InteriorDirectionalIntensity = 1.0f;
 		float GlobalVolumetricIntensity = 1.0f;
 		float InteriorVolumetricIntensity = 1.0f;
+		bool OverrideEffects11Volumetrics = false;
+		float Effects11VolumetricIntensity = 1.0f;
+		float Effects11VolumetricRangeFactor = 1.0f;
+		float Effects11VolumetricDesaturation = 0.0f;
+		float3 Effects11VolumetricColorFilter = { 1.0f, 1.0f, 1.0f };
+		bool Effects11VolumetricDisableDithering = false;
 
 		/** @brief Directional multiplier for a cell: global times scene-preset intensity when interior sun is active, else 1. */
 		float GetDirectionalIntensity(bool active) const { return active ? GlobalDirectionalIntensity * InteriorDirectionalIntensity : 1.0f; }
@@ -157,7 +163,9 @@ public:
 	float GetDirectionalIntensity() const { return settings.GetDirectionalIntensity(IsActiveInteriorSun()); }
 	/** @brief Volumetric multiplier for the current cell, applied to vanilla volumetric lighting and height-fog scattering. */
 	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
-	/** @brief Scales the game's volumetric lighting intensity after Sky::UpdateColors blends it for the frame. */
+	/** @brief Whether this feature's values replace the Effects 11 preset's GAMEVOLUMETRICRAYS settings and ray colour grading in the current cell. */
+	bool OverridesEffects11Volumetrics() const { return settings.OverrideEffects11Volumetrics && IsActiveInteriorSun(); }
+	/** @brief Scales the game's volumetric lighting after Sky::UpdateColors blends it for the frame. */
 	void OnSkyUpdateColors();
 	/** @brief Binds (or clears, when \p bind is false) this frame's window entry maps for the volumetric lighting generate pass. */
 	void SetVolumetricWindowEntries(bool bind) const;
