@@ -2,6 +2,7 @@
 
 #include <d3d11.h>
 #include <filesystem>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -88,7 +89,9 @@ public:
 		/** @brief Grouped as CS: the declared type, else whether scene files or form edits were found. */
 		bool IsCS() const { return type ? *type == PresetType::CS : hasCSPresets || hasFormEdits; }
 		/** @brief Ships Effects 11, CS Presets or form edits, so applying it replaces the previous such pack. */
-		bool HasReplaceablePayload() const { return hasEffects11 || hasCSPresets || hasFormEdits; }
+		bool HasReplaceablePayload() const { return !IsPipelineNeutral() && (hasEffects11 || hasCSPresets || hasFormEdits); }
+		/** @brief Declared Baseline without an Effects 11 payload: stacks under any pipeline and never becomes the active pack. */
+		bool IsPipelineNeutral() const { return type && *type == PresetType::Baseline && !hasEffects11; }
 		/** @brief Grouped as Baseline: the declared type, else whether a Baseline folder was found. */
 		bool IsBaseline() const { return type ? *type == PresetType::Baseline : hasBaseline; }
 		/** @brief Grouped under the given type. */
@@ -123,8 +126,6 @@ public:
 
 	/** @brief The applied pack's id, empty when none. */
 	const std::string& GetActivePackId() const { return activePackId; }
-	/** @brief Sets and persists the active pack id. */
-	void SetActivePackId(const std::string& id);
 
 	/** @brief The Effects 11 preset the active pack selects, or empty when no pack is active. */
 	std::string GetActiveEffects11PresetId() const;
@@ -137,6 +138,13 @@ public:
 
 	/** @brief Folder of the active unified pack; empty when none is active or the active preset is an orphan. */
 	std::filesystem::path GetActivePackRoot() const;
+	/** @brief Folders of the unified packs whose scene files and form edits are in use: the active one and the Baseline packs stacked with it. */
+	std::vector<std::filesystem::path> GetActivePackRoots() const;
+	/** @brief Whether a pack is the active one or is stacked with it. */
+	bool IsScenePackEnabled(const std::string& id) const;
+	/** @brief Packs in use that applying this one turns off because both set the same scene setting or form edit differently.
+	 *  The active pack a CS or Effects 11 pack replaces anyway is left out. Each pair is compared once per Discover. */
+	std::vector<std::string> GetConflictingPacks(const std::string& id) const;
 
 	/** @brief Resolves a UTF-8 settings path against the game directory first, then the active pack root.
 	 *  @return The first existing candidate, or the path unchanged when neither exists. */
@@ -156,12 +164,15 @@ public:
 
 	/** @brief Applies Effects11, swaps the Scene Manager overwrite layer to this pack's CS Presets files, and
 	 *  enables its Baseline overwrites. A CS or Effects 11 pack also drops the Baseline of the pack it replaces, while a
-	 *  Baseline-only pack stacks on top and leaves the active pack and scene layer untouched. */
+	 *  Baseline pack stacks: its scene files and form edits join the active pack's, and the pipeline stays.
+	 *  Either way the packs from GetConflictingPacks are turned off. */
 	bool ApplyPack(const std::string& id, bool saveEffects11Current = true);
 
 	/** @brief Turns the active pack off: removes its Baseline overwrites and reverts the boot toggles it set,
 	 *  switches an Effects 11 pack's pipeline to Vanilla, and lets the scene layer and form edits fall back to the user's own. */
 	void DisableActivePack();
+	/** @brief DisableActivePack for any pack in use; a stacked pack leaves the active one and the pipeline alone. */
+	void DisablePack(const std::string& id);
 
 	/** @brief Makes the best shipped default pack active and enables its Baseline the first time it becomes available
 	 *  (every required feature installed) while no other preset is in use. Runs once per session, before features load.
@@ -235,9 +246,9 @@ private:
 
 	/** @brief Enables a pack's Baseline overwrites as the last layer and reapplies them to the loaded features. */
 	void EnableBaseline(const PackInfo& pack);
-	/** @brief Removes the Baseline of every enabled pack that also ships CS or Effects 11 content, except keepId,
-	 *  and reverts the boot toggles those packs set to each feature's default. Pure Baseline packs stay stacked. */
-	void RemoveReplaceableBaselines(const std::string& keepId);
+	/** @brief Removes the Baseline of the conflicting packs and, when a CS or Effects 11 pack is applied, of every other
+	 *  such pack, and reverts the boot toggles those packs set to each feature's default. Other Baseline packs stay stacked. */
+	void RemoveReplaceableBaselines(const PackInfo& applied, const std::vector<std::string>& conflicts);
 	/** @brief Reverts boot toggles set by removed Baseline packs to any surviving Baseline pack's choice or each
 	 *  feature's default, leaving toggles the user changed since the pack set them untouched. */
 	void RevertBootToggles(const std::vector<const PackInfo*>& removed) const;
@@ -258,6 +269,10 @@ private:
 
 	std::vector<PackInfo> packs;
 	std::string activePackId;
+	/// The active pack and the Baseline packs whose scene files and form edits are stacked with it.
+	std::vector<std::string> enabledScenePackIds;
+	/// Pack id pair, sorted → whether the two conflict.
+	mutable std::map<std::pair<std::string, std::string>, bool> packConflicts;
 	std::vector<std::string> baselinePackIds;
 	/// Shipped default packs already available at a past boot, so each is applied at most once.
 	std::vector<std::string> defaultPacksSeen;
