@@ -8,4 +8,5 @@ namespace SunCascades
 	void Reset();
 	void Record(RE::NiAVObject* a_object);
 	bool Installed();
+	bool Draining();
 }

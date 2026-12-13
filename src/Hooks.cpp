@@ -396,6 +396,7 @@ namespace WeatherExtensions
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			const RE::NiColor undimmedSunlight = sky->skyColor[RE::TESWeather::ColorTypes::kSunlight];
 			globals::features::skySync.OnSkyUpdateColors(sky);
+			globals::features::interiorSun.OnSkyUpdateColors();
 			globals::features::proceduralNightSky.ApplyAuroraSunlight(sky, undimmedSunlight);
 			if (globals::features::effects11.loaded)
 				globals::features::effects11.FinishSkyUpdateColors(sky);
@@ -410,6 +411,7 @@ namespace WeatherExtensions
 			WeatherTransition::BeforeUpdate(sky);
 			func(sky);
 			WeatherTransition::AfterUpdate(sky);
+			globals::features::interiorSun.OnSkyUpdateWeather(sky);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
