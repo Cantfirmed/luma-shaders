@@ -11,6 +11,7 @@
 #include "Utils/ColorSpace.h"
 #include "Utils/D3D.h"
 #include "Utils/Game.h"
+#include "Utils/Moon.h"
 #include "Utils/Sun.h"
 #include "Utils/UI.h"
 
@@ -26,11 +27,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	auroraLighting,
 	auroraDirectLight,
 	auroraPalette,
+	auroraHalfResolution,
 	shootingStarRate,
 	shootingStarIntensity,
 	galaxySource,
 	galaxyIntensity,
 	galaxyDust,
+	galaxyStyle,
+	galaxyMoonWashout,
 	showConstellations)
 
 namespace
@@ -152,6 +156,34 @@ namespace
 		kGalaxySourceCount
 	};
 
+	enum GalaxyStyleChoice : int
+	{
+		kGalaxyNatural,
+		kGalaxyAstrophoto,
+		kGalaxyNeighbour,
+		kGalaxyStyleCount
+	};
+
+	constexpr float kMasserWashoutWeight = 1.0f;
+	constexpr float kSecundaWashoutWeight = 0.5f;
+	constexpr float kMaxMoonWashout = 0.85f;
+
+	float GetMoonBrightness(const RE::Moon* a_moon)
+	{
+		if (!a_moon || !a_moon->root)
+			return 0.0f;
+		const auto flags = a_moon->root->GetFlags();
+		if (flags.none(RE::NiAVObject::Flag::kDisplayObject) || flags.any(RE::NiAVObject::Flag::kHidden))
+			return 0.0f;
+
+		auto up = Util::Moon::GetFacingAxis(a_moon->root->local.rotate);
+		if (up.Unitize() <= FLT_EPSILON)
+			return 0.0f;
+		const float elevation = std::clamp((up.z + 0.05f) / 0.25f, 0.0f, 1.0f);
+		const float lit = Util::Moon::GetLightColor(a_moon, { .color = { 1.0f, 1.0f, 1.0f }, .intensity = 1.0f }).intensity;
+		return lit * elevation * elevation * (3.0f - 2.0f * elevation);
+	}
+
 	bool ContainsNoCase(std::string_view a_text, std::string_view a_word)
 	{
 		return !std::ranges::search(a_text, a_word, [](char a_left, char a_right) {
@@ -222,6 +254,14 @@ float ProceduralNightSky::GetAuroraVisibility(const RE::Sky* a_sky)
 	return weatherWeight * timeWeight;
 }
 
+float ProceduralNightSky::GetMoonWashout(const RE::Sky* a_sky) const
+{
+	if (!a_sky || settings.galaxyIntensity <= 0.0f || settings.galaxyMoonWashout <= 0.0f)
+		return 1.0f;
+	const float moonlight = GetMoonBrightness(a_sky->masser) * kMasserWashoutWeight + GetMoonBrightness(a_sky->secunda) * kSecundaWashoutWeight;
+	return 1.0f - settings.galaxyMoonWashout * kMaxMoonWashout * std::min(moonlight, 1.0f);
+}
+
 ProceduralNightSky::PerFrameData ProceduralNightSky::GetCommonBufferData() const
 {
 	PerFrameData data{};
@@ -241,9 +281,10 @@ ProceduralNightSky::PerFrameData ProceduralNightSky::GetCommonBufferData() const
 	}
 	data.auroraTime = static_cast<float>(auroraClock);
 	data.auroraLighting = settings.auroraLighting;
-	data.galaxyIntensity = settings.galaxyIntensity;
+	data.galaxyIntensity = settings.galaxyIntensity * GetMoonWashout(sky);
 	data.galaxyDust = settings.galaxyDust;
 	data.galaxyProcedural = settings.galaxySource == kGalaxyProcedural;
+	data.galaxyStyle = static_cast<uint>(settings.galaxyStyle);
 	data.radianceLimit = Util::Sun::GetMainTargetRadianceLimit();
 
 	if (shootingStar.age < shootingStar.life) {
@@ -427,16 +468,22 @@ void ProceduralNightSky::SetupResources()
 
 	GetAuroraVS();
 	GetAuroraPS();
+	GetAuroraHalfPS();
+	GetAuroraUpscalePS();
 }
 
 void ProceduralNightSky::ClearShaderCache()
 {
 	auroraVS = nullptr;
 	auroraPS = nullptr;
+	auroraHalfPS = nullptr;
+	auroraUpscalePS = nullptr;
 	shaderCompileFailed = false;
 
 	GetAuroraVS();
 	GetAuroraPS();
+	GetAuroraHalfPS();
+	GetAuroraUpscalePS();
 }
 
 ID3D11VertexShader* ProceduralNightSky::GetAuroraVS()
@@ -450,16 +497,46 @@ ID3D11VertexShader* ProceduralNightSky::GetAuroraVS()
 
 ID3D11PixelShader* ProceduralNightSky::GetAuroraPS()
 {
-	if (!auroraPS && !shaderCompileFailed) {
+	return CompileAuroraPS(auroraPS, nullptr);
+}
+
+ID3D11PixelShader* ProceduralNightSky::GetAuroraHalfPS()
+{
+	return CompileAuroraPS(auroraHalfPS, "AURORA_HALF_RES");
+}
+
+ID3D11PixelShader* ProceduralNightSky::GetAuroraUpscalePS()
+{
+	return CompileAuroraPS(auroraUpscalePS, "AURORA_UPSCALE");
+}
+
+ID3D11PixelShader* ProceduralNightSky::CompileAuroraPS(winrt::com_ptr<ID3D11PixelShader>& a_shader, const char* a_define)
+{
+	if (!a_shader && !shaderCompileFailed) {
 		std::vector<std::pair<const char*, const char*>> defines;
 		if (globals::features::physicalSky.loaded)
 			defines.push_back({ "PHYSICAL_SKY", nullptr });
 		if (globals::features::exponentialHeightFog.loaded)
 			defines.push_back({ "EXP_HEIGHT_FOG", nullptr });
-		auroraPS.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\ProceduralNightSky\\AuroraPS.hlsl", defines, "ps_5_0")));
-		shaderCompileFailed = !auroraPS;
+		if (a_define)
+			defines.push_back({ a_define, nullptr });
+		a_shader.attach(static_cast<ID3D11PixelShader*>(Util::CompileShader(L"Data\\Shaders\\ProceduralNightSky\\AuroraPS.hlsl", defines, "ps_5_0")));
+		shaderCompileFailed = !a_shader;
 	}
-	return auroraPS.get();
+	return a_shader.get();
+}
+
+void ProceduralNightSky::SetupHalfAurora(uint a_width, uint a_height)
+{
+	const uint width = (a_width + 1) / 2;
+	const uint height = (a_height + 1) / 2;
+	if (texHalfAurora && texHalfAurora->desc.Width == width && texHalfAurora->desc.Height == height)
+		return;
+
+	const D3D11_TEXTURE2D_DESC desc{ .Width = width, .Height = height, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_R16G16B16A16_FLOAT, .SampleDesc = { .Count = 1 }, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET };
+	texHalfAurora = std::make_unique<Texture2D>(desc, "ProceduralNightSky::HalfAurora");
+	texHalfAurora->CreateSRV({ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { .MipLevels = 1 } });
+	texHalfAurora->CreateRTV({ .Format = desc.Format, .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D });
 }
 
 void ProceduralNightSky::PostPostLoad()
@@ -585,6 +662,8 @@ void ProceduralNightSky::DrawAurora()
 
 	auto vertexShader = GetAuroraVS();
 	auto pixelShader = GetAuroraPS();
+	auto halfShader = GetAuroraHalfPS();
+	auto upscaleShader = GetAuroraUpscalePS();
 	if (!vertexShader || !pixelShader)
 		return;
 
@@ -596,6 +675,12 @@ void ProceduralNightSky::DrawAurora()
 	D3D11_TEXTURE2D_DESC textureDesc{};
 	REX::W32::AsReal(mainTarget.texture)->GetDesc(&textureDesc);
 
+	const bool halfResolution = settings.auroraHalfResolution && halfShader && upscaleShader;
+	if (halfResolution)
+		SetupHalfAurora(textureDesc.Width, textureDesc.Height);
+	else
+		texHalfAurora.reset();
+
 	Effects11Util::D3D11FullStateBackup backup;
 	backup.Save(context);
 
@@ -604,10 +689,7 @@ void ProceduralNightSky::DrawAurora()
 
 	const float2 resolution = Util::ConvertToDynamic(float2{ static_cast<float>(textureDesc.Width), static_cast<float>(textureDesc.Height) });
 	const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, resolution.x, resolution.y, 0.0f, 1.0f };
-	context->RSSetViewports(1, &viewport);
 
-	context->OMSetRenderTargets(1, REX::W32::AsReal(&mainTarget.RTV), nullptr);
-	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
 	context->OMSetDepthStencilState(depthStencilState.get(), 0);
 	context->RSSetState(rasterizerState.get());
 	context->IASetInputLayout(nullptr);
@@ -621,8 +703,26 @@ void ProceduralNightSky::DrawAurora()
 	context->PSSetShaderResources(0, 1, &sceneDepth);
 	ID3D11SamplerState* sampler = linearSampler.get();
 	context->PSSetSamplers(0, 1, &sampler);
-	context->PSSetShader(pixelShader, nullptr, 0);
 
+	if (halfResolution) {
+		// One texel past the scene's edge, so filtering there never reads an old one
+		const D3D11_VIEWPORT halfViewport{ 0.0f, 0.0f, std::min(std::ceil(resolution.x * 0.5f) + 1.0f, static_cast<float>(texHalfAurora->desc.Width)), std::min(std::ceil(resolution.y * 0.5f) + 1.0f, static_cast<float>(texHalfAurora->desc.Height)), 0.0f, 1.0f };
+		ID3D11RenderTargetView* halfTarget = texHalfAurora->rtv.get();
+		context->RSSetViewports(1, &halfViewport);
+		context->OMSetRenderTargets(1, &halfTarget, nullptr);
+		context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+		context->PSSetShader(halfShader, nullptr, 0);
+		context->Draw(3, 0);
+	}
+
+	context->RSSetViewports(1, &viewport);
+	context->OMSetRenderTargets(1, REX::W32::AsReal(&mainTarget.RTV), nullptr);
+	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+	if (halfResolution) {
+		ID3D11ShaderResourceView* halfAurora = texHalfAurora->srv.get();
+		context->PSSetShaderResources(1, 1, &halfAurora);
+	}
+	context->PSSetShader(halfResolution ? upscaleShader : pixelShader, nullptr, 0);
 	context->Draw(3, 0);
 
 	profiler->EndPass();
@@ -664,7 +764,18 @@ void ProceduralNightSky::DrawSettings()
 			ImGui::SliderFloat(T(TKEY("galaxy_dust"), "Dust Lanes"), &settings.galaxyDust, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			if (auto _tt = Util::HoverTooltipWrapper())
 				ImGui::TextWrapped("%s", T(TKEY("galaxy_dust_tooltip"), "How dark the procedural Milky Way's dust lanes are. They also dim the stars behind them."));
+			const char* galaxyStyleNames[] = {
+				T(TKEY("galaxy_style_natural"), "Natural"),
+				T(TKEY("galaxy_style_astrophoto"), "Astrophoto"),
+				T(TKEY("galaxy_style_neighbour"), "Neighbor Galaxy")
+			};
+			ImGui::Combo(T(TKEY("galaxy_style"), "Milky Way Style"), &settings.galaxyStyle, galaxyStyleNames, IM_ARRAYSIZE(galaxyStyleNames));
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextWrapped("%s", T(TKEY("galaxy_style_tooltip"), "Natural is a faint band as the eye sees it from a dark site. Astrophoto is a long-exposure look with a golden core, blue arms, pink nebulae and deep dust. Neighbor Galaxy is Natural with a large spiral galaxy of its own in the sky."));
 		}
+		ImGui::SliderFloat(T(TKEY("galaxy_moon_washout"), "Moonlight Washout"), &settings.galaxyMoonWashout, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("galaxy_moon_washout_tooltip"), "How much bright moons hide the Milky Way. A full moon high in the sky hides most of it; a new moon or a set moon hides almost none. 0 turns it off."));
 		ImGui::TreePop();
 	}
 
@@ -690,6 +801,9 @@ void ProceduralNightSky::DrawSettings()
 		ImGui::Combo(T(TKEY("aurora_palette"), "Aurora Colors"), &settings.auroraPalette, auroraPaletteNames, IM_ARRAYSIZE(auroraPaletteNames));
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextWrapped("%s", T(TKEY("aurora_palette_tooltip"), "From Weather follows the weather's aurora mesh. Vanilla weathers only use green. Vary Nightly picks a palette for each night, mostly green."));
+		ImGui::Checkbox(T(TKEY("aurora_half_resolution"), "Half-Resolution Aurora"), &settings.auroraHalfResolution);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("%s", T(TKEY("aurora_half_resolution_tooltip"), "Draws the aurora at half width and height, then scales it up. Much cheaper, and hard to tell apart."));
 		ImGui::TreePop();
 	}
 }
@@ -713,6 +827,8 @@ void ProceduralNightSky::LoadSettings(json& o_json)
 	settings.galaxySource = std::clamp(settings.galaxySource, 0, static_cast<int>(kGalaxySourceCount) - 1);
 	sanitize(settings.galaxyIntensity, defaults.galaxyIntensity, 0.0f, 4.0f);
 	sanitize(settings.galaxyDust, defaults.galaxyDust, 0.0f, 2.0f);
+	settings.galaxyStyle = std::clamp(settings.galaxyStyle, 0, static_cast<int>(kGalaxyStyleCount) - 1);
+	sanitize(settings.galaxyMoonWashout, defaults.galaxyMoonWashout, 0.0f, 1.0f);
 }
 
 void ProceduralNightSky::SaveSettings(json& o_json)

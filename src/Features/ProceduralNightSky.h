@@ -12,11 +12,14 @@ struct ProceduralNightSky : Feature
 		float auroraLighting = 1.0f;
 		float auroraDirectLight = 1.0f;
 		int auroraPalette = 0;
+		bool auroraHalfResolution = false;
 		float shootingStarRate = 2.0f;
 		float shootingStarIntensity = 1.0f;
 		int galaxySource = 0;
 		float galaxyIntensity = 1.0f;
 		float galaxyDust = 1.0f;
+		int galaxyStyle = 0;
+		float galaxyMoonWashout = 1.0f;
 		bool showConstellations = false;
 	};
 
@@ -50,9 +53,12 @@ struct ProceduralNightSky : Feature
 
 		float3 shootingStarTail;
 		float shootingStarWidth;
+
+		uint galaxyStyle;
+		float3 galaxyPad;
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrameData);
-	static_assert(sizeof(PerFrameData) == 96);
+	static_assert(sizeof(PerFrameData) == 112);
 
 	Settings settings;
 
@@ -125,6 +131,9 @@ private:
 
 	static float GetAuroraVisibility(const RE::Sky* a_sky);
 
+	/** @brief The share of the Milky Way left visible by the moons in the sky, from their phase, fade and elevation. */
+	float GetMoonWashout(const RE::Sky* a_sky) const;
+
 	/** @brief The aurora's light colour at luminance 1, scaled by visibility and the direct light setting; black when there is none. */
 	float3 GetAuroraLightColor(bool a_linear) const;
 
@@ -142,6 +151,12 @@ private:
 
 	ID3D11VertexShader* GetAuroraVS();
 	ID3D11PixelShader* GetAuroraPS();
+	ID3D11PixelShader* GetAuroraHalfPS();
+	ID3D11PixelShader* GetAuroraUpscalePS();
+	/** @brief Compiles AuroraPS.hlsl once into a_shader, with one more define when given. */
+	ID3D11PixelShader* CompileAuroraPS(winrt::com_ptr<ID3D11PixelShader>& a_shader, const char* a_define);
+	/** @brief Creates the half-resolution aurora target when the scene size changes. */
+	void SetupHalfAurora(uint a_width, uint a_height);
 	void DrawAurora();
 
 	bool shaderCompileFailed = false;
@@ -161,4 +176,7 @@ private:
 	winrt::com_ptr<ID3D11SamplerState> linearSampler;
 	winrt::com_ptr<ID3D11VertexShader> auroraVS;
 	winrt::com_ptr<ID3D11PixelShader> auroraPS;
+	winrt::com_ptr<ID3D11PixelShader> auroraHalfPS;
+	winrt::com_ptr<ID3D11PixelShader> auroraUpscalePS;
+	std::unique_ptr<Texture2D> texHalfAurora;
 };
