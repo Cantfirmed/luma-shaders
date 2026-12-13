@@ -46,6 +46,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	MultiBounce,
 	InteriorLayer,
 	InteriorStrength,
+	InteriorHalfRate,
 	InteriorScreenReach,
 	InteriorAmbientBounce,
 	E11AOScale,
@@ -352,6 +353,9 @@ void RadianceCascades::DrawSettings()
 	ImGui::Checkbox(T(TKEY("interior_enabled"), "Interior Layer"), &settings.InteriorLayer);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("interior_enabled_tooltip"), "Indoors, lights the scene from the cell's own geometry, so light from lamps, fires and windows reaches what is off screen."));
+	ImGui::Checkbox(T(TKEY("interior_half_rate"), "Half-Rate Interior Update"), &settings.InteriorHalfRate);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("%s", T(TKEY("interior_half_rate_tooltip"), "Relights the interior voxels on one frame and spreads the bounced light on the next, which about halves their cost. Flickering and moving lights bounce up to two frames later."));
 	ImGui::SliderFloat(T(TKEY("interior_strength"), "Interior Strength"), &settings.InteriorStrength, 0.0f, 10.0f, "%.2f");
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T(TKEY("interior_strength_tooltip"), "Brightness of light arriving from off screen indoors."));
@@ -729,7 +733,7 @@ void RadianceCascades::DrawInterior(PassCB& cb)
 	cb.InteriorEnabled = interiorVoxels.Built() ? 1u : 0u;
 }
 
-// the voxel layer: lit, prefiltered and gathered every frame; the grid is built the frame the cell's references are all loaded
+// the voxel layer: lit, prefiltered and gathered every frame, or lit on even frames and the rest on odd ones at half rate; the grid is built the frame the cell's references are all loaded
 void RadianceCascades::DrawInteriorVoxels(bool a_reset)
 {
 	if (a_reset) {
@@ -738,8 +742,14 @@ void RadianceCascades::DrawInteriorVoxels(bool a_reset)
 	if (!interiorVoxels.Update(RE::TES::GetSingleton()->interiorCell)) {
 		return;
 	}
-	interiorVoxels.Relight(settings.MultiBounce, globals::features::interiorSun.IsActiveInteriorSun());
-	interiorVoxels.Gather();
+	const bool both = !settings.InteriorHalfRate || interiorVoxels.NeedsFullUpdate();
+	const bool evenFrame = (globals::state->frameCount & 1u) == 0;
+	if (both || evenFrame) {
+		interiorVoxels.Relight(settings.MultiBounce, globals::features::interiorSun.IsActiveInteriorSun());
+	}
+	if (both || !evenFrame) {
+		interiorVoxels.Gather();
+	}
 }
 
 void RadianceCascades::SetupFarResources()
