@@ -29,8 +29,8 @@
 #include "Features/PostProcessing.h"
 #include "Features/ProceduralNightSky.h"
 #include "Features/ProceduralSun.h"
+#include "Features/RadianceCascades.h"
 #include "Features/RainRefraction.h"
-#include "Features/ScreenSpaceGI.h"
 #include "Features/ScreenSpaceShadows.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Skin.h"
@@ -51,6 +51,7 @@
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
 #include "Features/WetnessEffects.h"
+#include "Features/WindFeature.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
 #include "Utils/Format.h"
@@ -262,7 +263,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::performanceOverlay,
 		&globals::features::subsurfaceScattering,
 		&globals::features::terrainShadows,
-		&globals::features::screenSpaceGI,
+		&globals::features::radianceCascades,
 		&globals::features::skylighting,
 		&globals::features::snowCover,
 		&globals::features::snowDeformation,
@@ -290,6 +291,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::unifiedWater,
 		&globals::features::horizonFix,
 		&globals::features::treeWind,
+		&globals::features::wind,
 		&globals::features::exponentialHeightFog,
 		&globals::features::hdrDisplay,
 		&globals::features::physicalSky,
@@ -300,6 +302,53 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 	};
 
 	return features;
+}
+
+namespace
+{
+	/** @brief The features a hook predicate selects, in feature-list order; built once, since opt-in flags are fixed. */
+	template <typename Pred>
+	std::vector<Feature*> FilterFeatureList(Pred&& a_pred)
+	{
+		std::vector<Feature*> filtered;
+		for (auto* feature : Feature::GetFeatureList())
+			if (a_pred(feature))
+				filtered.push_back(feature);
+		return filtered;
+	}
+}
+
+void Feature::ApplyPreShadowMapsHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPreShadowMapsHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->PreShadowMaps();
+}
+
+void Feature::ApplyPostShadowMapsHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsPostShadowMapsHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->PostShadowMaps();
+}
+
+void Feature::ApplyDrawHooks()
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsDrawHook(); });
+	for (auto* feature : features)
+		if (feature->loaded)
+			feature->OnDraw();
+}
+
+bool Feature::ShouldSkipRenderPassForFeatures(const RE::BSRenderPass* a_pass)
+{
+	static const auto features = FilterFeatureList([](Feature* feature) { return feature->WantsRenderPassSkipHook(); });
+	for (auto* feature : features)
+		if (feature->loaded && feature->ShouldSkipRenderPass(a_pass))
+			return true;
+	return false;
 }
 
 Feature* Feature::FindFeatureByShortName(const std::string& shortName)
