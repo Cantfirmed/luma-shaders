@@ -14,6 +14,7 @@
 #include "State.h"
 #include "Utils/DebugSection.h"
 #include "Utils/Logging.h"
+#include "Utils/VersionedRelocation.h"
 
 #include <bit>
 #include <numbers>
@@ -1360,7 +1361,7 @@ void LightLimitFix::ScheduleLocalShadowCasters()
 		const float flickerAmplitude = newLight || flickerLighFormId != caster->flickerLighFormId ? GetFlickerAmplitude(niLight) : caster->flickerAmplitude;
 		RE::NiPoint3 origin = niLight->world.translate;
 		bool pinned = false;
-		if (flickerAmplitude > 0.0f && niLight->parent) {
+		if (localShadowPinInstalled && flickerAmplitude > 0.0f && niLight->parent) {
 			const auto& parentWorld = niLight->parent->world;
 			const float reach = flickerAmplitude * LOCAL_SHADOW_FLICKER_REACH * parentWorld.scale + LOCAL_SHADOW_FLICKER_TOLERANCE;
 			if (parentWorld.translate.GetSquaredDistance(origin) <= reach * reach) {
@@ -1586,6 +1587,22 @@ bool LightLimitFix::UpdateLocalShadowCamera(Func& a_func, RE::BSShadowLight* a_l
 	const bool result = a_func(a_light, a_camera);
 	niLight->world.translate = flickered;
 	return FilterLocalShadowCaster(a_light, a_camera, result);
+}
+
+template <class Func>
+void LightLimitFix::EnableLocalShadowLight(Func& a_func, RE::ShadowSceneNode* a_node, RE::BSShadowLight* a_light)
+{
+	const auto* caster = localShadowSelecting && a_light ? FindLocalShadowCaster(a_light) : nullptr;
+	auto* niLight = caster && caster->pinned ? a_light->light.get() : nullptr;
+	if (!niLight || niLight != caster->niLight) {
+		a_func(a_node, a_light);
+		return;
+	}
+
+	const RE::NiPoint3 flickered = niLight->world.translate;
+	niLight->world.translate = caster->position;
+	a_func(a_node, a_light);
+	niLight->world.translate = flickered;
 }
 
 float LightLimitFix::GetFlickerAmplitude(RE::NiLight* a_niLight)
@@ -2056,6 +2073,11 @@ bool LightLimitFix::Hooks::BSShadowFrustumLight_UpdateCamera::thunk(RE::BSShadow
 	return globals::features::lightLimitFix.UpdateLocalShadowCamera(func, This, a_camera);
 }
 
+void LightLimitFix::Hooks::ShadowSceneNode_EnableLight::thunk(RE::ShadowSceneNode* This, RE::BSShadowLight* a_light)
+{
+	globals::features::lightLimitFix.EnableLocalShadowLight(func, This, a_light);
+}
+
 void LightLimitFix::Hooks::Install()
 {
 	stl::write_vfunc<0x6, BSLightingShader_SetupGeometry>(RE::VTABLE_BSLightingShader[0]);
@@ -2077,6 +2099,14 @@ void LightLimitFix::Hooks::InstallLocalShadows()
 	stl::write_vfunc<0x10, BSShadowParabolicLight_UpdateCamera>(RE::VTABLE_BSShadowParabolicLight[0]);
 	stl::write_vfunc<0x10, BSShadowFrustumLight_UpdateCamera>(RE::VTABLE_BSShadowFrustumLight[0]);
 	stl::detour_thunk<Main_RenderFirstPersonView>(REL::RelocationID(100411, 107129));
+
+	const auto enableLightCall = REL::RelocationID(100419, 107137).address() + Util::VersionedRelocation::Select(0x259, 0x259, 0x239);
+	if (Util::VersionedRelocation::IsCallHookedByPlugin(enableLightCall) || Util::VersionedRelocation::IsCallTo(enableLightCall, REL::RelocationID(99708, 106342).address())) {
+		stl::write_thunk_call<ShadowSceneNode_EnableLight>(enableLightCall);
+		globals::features::lightLimitFix.localShadowPinInstalled = true;
+	} else {
+		logger::warn("[LLF] Unexpected code at the shadow light enable call, flickering shadows are not pinned");
+	}
 
 	logger::info("[LLF] Installed local shadow hooks");
 }

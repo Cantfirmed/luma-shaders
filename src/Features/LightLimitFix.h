@@ -382,6 +382,7 @@ public:
 	ankerl::unordered_dense::map<RE::FormID, RE::NiPoint3> localShadowActorHistoryNext;
 	bool localShadowSelecting = false;
 	bool localShadowHooksInstalled = false;
+	bool localShadowPinInstalled = false;
 	/** @brief True inside the first-person pass, which rebases posAdjust, so shaders take the world eye from WorldEyePosition. */
 	bool localShadowFirstPersonPass = false;
 	uint32_t localShadowFrame = 0;
@@ -444,6 +445,9 @@ public:
 	/** @brief Runs the engine's UpdateCamera with a flickering light held at its resting position, so its shadow does not jitter. */
 	template <class Func>
 	bool UpdateLocalShadowCamera(Func& a_func, RE::BSShadowLight* a_light, const RE::NiCamera* a_camera);
+	/** @brief Runs the engine's EnableLight at the same resting position, as it copies the light's position into the front shadow camera only. */
+	template <class Func>
+	void EnableLocalShadowLight(Func& a_func, RE::ShadowSceneNode* a_node, RE::BSShadowLight* a_light);
 	/** @brief Movement amplitude of a light the game flickers or pulses, else 0. */
 	static float GetFlickerAmplitude(RE::NiLight* a_niLight);
 	/** @brief Copies this frame's engine shadow map slices into the cache and uploads the projection data. */
@@ -580,6 +584,12 @@ public:
 		struct BSShadowFrustumLight_UpdateCamera
 		{
 			static bool thunk(RE::BSShadowLight* This, const RE::NiCamera* a_camera);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct ShadowSceneNode_EnableLight
+		{
+			static void thunk(RE::ShadowSceneNode* This, RE::BSShadowLight* a_light);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
