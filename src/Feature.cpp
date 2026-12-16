@@ -3,6 +3,7 @@
 #include "CSEditor/SceneManager/SceneManager.h"
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
+#include "Features/BirdFlocks.h"
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
 #include "Features/DeveloperTools.h"
@@ -298,6 +299,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::skin,
 		&globals::features::postProcessing,
 		&globals::features::proceduralNightSky,
+		&globals::features::birdFlocks,
 		&globals::features::furShells
 	};
 
