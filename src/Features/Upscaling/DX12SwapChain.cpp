@@ -232,7 +232,7 @@ HRESULT DX12SwapChain::Present(UINT SyncInterval, UINT Flags)
 				upscaling.frameGenerationPrepared = false;
 			}
 		}
-		lastPresentWasLoadingScreen = state->isLoadingMenuOpen && !state->worldRenderedThisFrame;
+		lastPresentWasLoadingScreen = !state->worldRenderedThisFrame && (state->isLoadingMenuOpen || lastPresentWasLoadingScreen);
 	}
 
 	// Scale UI brightness BEFORE fence sync so the D3D11 UIBrightnessCS dispatch

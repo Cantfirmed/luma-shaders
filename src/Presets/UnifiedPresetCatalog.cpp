@@ -368,15 +368,31 @@ std::vector<std::string> UnifiedPresetCatalog::GetConflictingPacks(const std::st
 	return result;
 }
 
+std::string UnifiedPresetCatalog::DescribeConflicts(const std::vector<std::string>& ids) const
+{
+	std::string message = std::string(T("menu.presets.replace_conflicts", "Applying this preset will disable these conflicting presets:")) + "\n";
+	for (const auto& id : ids) {
+		const auto* other = FindPack(id);
+		message += "  - " + (other ? other->name : id) + "\n";
+	}
+	return message;
+}
+
 std::filesystem::path UnifiedPresetCatalog::ResolveActivePackPath(std::string_view utf8Path) const
 {
 	const auto path = Util::PathHelpers::FromUtf8(utf8Path);
 	std::error_code ec;
 	if (path.empty() || path.is_absolute() || std::filesystem::exists(path, ec))
 		return path;
-	const auto packRoot = GetActivePackRoot();
-	if (auto packPath = packRoot / path; !packRoot.empty() && std::filesystem::exists(packPath, ec))
-		return packPath;
+	// The active pack wins, so a stacked pack cannot redirect a path the pipeline owner ships.
+	auto packRoots = GetActivePackRoots();
+	if (const auto activeRoot = GetActivePackRoot(); !activeRoot.empty()) {
+		std::erase(packRoots, activeRoot);
+		packRoots.insert(packRoots.begin(), activeRoot);
+	}
+	for (const auto& packRoot : packRoots)
+		if (auto packPath = packRoot / path; std::filesystem::exists(packPath, ec))
+			return packPath;
 	return path;
 }
 
@@ -765,10 +781,13 @@ void UnifiedPresetCatalog::ReleaseAllArtwork()
 	}
 }
 
-bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Current)
+bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Current, bool replaceConflicts)
 {
 	auto* pack = FindPack(id);
 	if (!pack || !pack->valid)
+		return false;
+	const auto conflicts = GetConflictingPacks(id);
+	if (!conflicts.empty() && !replaceConflicts)
 		return false;
 
 	bool appliedAny = false;
@@ -793,7 +812,6 @@ bool UnifiedPresetCatalog::ApplyPack(const std::string& id, bool saveEffects11Cu
 	// A Baseline pack is its own layer, so it must not displace the active Effects 11 / CS pack.
 	const bool ownsPipeline = !pack->IsPipelineNeutral();
 	if (appliedAny) {
-		const auto conflicts = GetConflictingPacks(id);
 		RemoveReplaceableBaselines(*pack, conflicts);
 		std::erase_if(enabledScenePackIds, [&](const std::string& other) { return other == id || (ownsPipeline && other == activePackId) || std::ranges::contains(conflicts, other); });
 		enabledScenePackIds.push_back(id);

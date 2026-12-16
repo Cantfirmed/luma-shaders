@@ -98,7 +98,7 @@ namespace
 
 	void ApplyPack(const UnifiedPresetCatalog::PackInfo& pack)
 	{
-		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(pack.id, true))
+		if (UnifiedPresetCatalog::GetSingleton().ApplyPack(pack.id, true, true))
 			logger::info("[Presets] Applied pack '{}'", pack.id);
 	}
 
@@ -120,11 +120,8 @@ namespace
 			if (!line->empty())
 				message += *line + "\n";
 		}
-		if (!conflicts.empty()) {
-			message += std::string(T("menu.presets.replace_conflicts", "Applying this preset will disable these conflicting presets:")) + "\n";
-			for (const auto& id : conflicts)
-				message += "  - " + catalog.FindPack(id)->name + "\n";
-		}
+		if (!conflicts.empty())
+			message += catalog.DescribeConflicts(conflicts);
 		message += T("menu.presets.compat_apply_anyway", "Apply it anyway?");
 
 		pendingApplyPackId = pack.id;
@@ -400,8 +397,8 @@ namespace
 			BrowserUI::SameLineIfFits(MeasureButtonWidth(disableLabel));
 			if (Util::Button(disableLabel))
 				catalog.DisablePack(pack.id);
-			Util::AddTooltip(T("menu.presets.disable_tooltip",
-				"Turns this preset off. Scene settings and form edits fall back to your own, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
+			Util::AddTooltip(T("menu.presets.disable_stacked_tooltip",
+				"Turns this preset off. Its scene settings and form edits are removed, leaving your own and those of the other enabled presets, its Baseline settings are removed, and an Effects 11 preset switches to Vanilla."));
 		}
 
 		if (packActive || baselineEnabled) {
@@ -827,10 +824,13 @@ void PresetsPageRenderer::RenderDetail()
 		ImGui::TextDisabled("%s", T("menu.presets.no_description", "No description provided."));
 	}
 
-	if (pack->hasCSPresets && !pack->IsPipelineNeutral()) {
+	if (pack->hasCSPresets) {
 		ImGui::Spacing();
-		ImGui::TextDisabled("%s", T("menu.presets.cs_layer_note",
-									  "Applying makes this pack's CS Presets the active scene layer, replacing the previous pack's."));
+		ImGui::TextDisabled("%s", pack->IsPipelineNeutral() ?
+									  T("menu.presets.cs_stack_note",
+										  "Applying adds this pack's CS Presets to the scene layer alongside the active preset. Presets that set the same settings differently are disabled first.") :
+									  T("menu.presets.cs_layer_note",
+										  "Applying makes this pack's CS Presets the active scene layer, replacing the previous pack's."));
 	}
 
 	if (pack->hasBaseline)

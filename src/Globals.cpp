@@ -9,6 +9,7 @@
 #include "Features/DynamicCubemaps.h"
 #include "Features/Effects11.h"
 #include "Features/ExponentialHeightFog.h"
+#include "Features/ExtendedHorizon.h"
 #include "Features/ExtendedMaterials.h"
 #include "Features/ExtendedTranslucency.h"
 #include "Features/FurShells.h"
@@ -18,7 +19,6 @@
 #include "Features/HDRDisplay.h"
 #include "Features/HairSpecular.h"
 #include "Features/HiZOcclusion.h"
-#include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/LODBlending.h"
@@ -76,6 +76,7 @@ namespace globals
 		CloudShadows cloudShadows{};
 		DynamicCubemaps dynamicCubemaps{};
 		VolumetricShadows volumetricShadows{};
+		ExtendedHorizon extendedHorizon{};
 		ExtendedMaterials extendedMaterials{};
 		GrassCollision grassCollision{};
 		GrassLighting grassLighting{};
@@ -86,7 +87,6 @@ namespace globals
 		LODBlending lodBlending{};
 		HairSpecular hairSpecular{};
 		HiZOcclusion hiZOcclusion{};
-		HorizonFix horizonFix{};
 		InteriorSun interiorSun{};
 		PhysicalSky physicalSky{};
 		ProceduralSun proceduralSun{};

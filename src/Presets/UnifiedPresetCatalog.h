@@ -126,6 +126,8 @@ public:
 
 	/** @brief The applied pack's id, empty when none. */
 	const std::string& GetActivePackId() const { return activePackId; }
+	/** @brief The active pack's id and every stacked Baseline pack's, in enable order. */
+	const std::vector<std::string>& GetEnabledScenePackIds() const { return enabledScenePackIds; }
 
 	/** @brief The Effects 11 preset the active pack selects, or empty when no pack is active. */
 	std::string GetActiveEffects11PresetId() const;
@@ -145,9 +147,12 @@ public:
 	/** @brief Packs in use that applying this one turns off because both set the same scene setting or form edit differently.
 	 *  The active pack a CS or Effects 11 pack replaces anyway is left out. Each pair is compared once per Discover. */
 	std::vector<std::string> GetConflictingPacks(const std::string& id) const;
+	/** @brief "Applying this preset will disable ...:" followed by one line per pack name, for an apply confirmation. */
+	std::string DescribeConflicts(const std::vector<std::string>& ids) const;
 
-	/** @brief Resolves a UTF-8 settings path against the game directory first, then the active pack root.
-	 *  @return The first existing candidate, or the path unchanged when neither exists. */
+	/** @brief Resolves a UTF-8 settings path against the game directory first, then the active pack root, then the
+	 *  other enabled scene packs in enable order.
+	 *  @return The first existing candidate, or the path unchanged when none exists. */
 	std::filesystem::path ResolveActivePackPath(std::string_view utf8Path) const;
 
 	/** @brief The pack with this id, or null. */
@@ -165,8 +170,8 @@ public:
 	/** @brief Applies Effects11, swaps the Scene Manager overwrite layer to this pack's CS Presets files, and
 	 *  enables its Baseline overwrites. A CS or Effects 11 pack also drops the Baseline of the pack it replaces, while a
 	 *  Baseline pack stacks: its scene files and form edits join the active pack's, and the pipeline stays.
-	 *  Either way the packs from GetConflictingPacks are turned off. */
-	bool ApplyPack(const std::string& id, bool saveEffects11Current = true);
+	 *  Either way the packs from GetConflictingPacks are turned off, and without replaceConflicts the pack is refused instead. */
+	bool ApplyPack(const std::string& id, bool saveEffects11Current = true, bool replaceConflicts = false);
 
 	/** @brief Turns the active pack off: removes its Baseline overwrites and reverts the boot toggles it set,
 	 *  switches an Effects 11 pack's pipeline to Vanilla, and lets the scene layer and form edits fall back to the user's own. */

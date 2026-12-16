@@ -20,11 +20,14 @@ float3 SampleFarFace(float3 uvw, uint face)
 #if defined(SKYLIGHTING) && defined(FAR_ZENITH_REGISTER)
 Texture2D<float> FarZenithDepth : register(FAR_ZENITH_REGISTER);
 
-int FarCoverage(float3 positionMS, out float positionDepth, out float occluderDepth)
+int FarCoverage(float3 positionMS, out float positionDepth)
 {
-	if (!Skylighting::SampleZenith(FarZenithDepth, positionMS, positionDepth, occluderDepth))
+	float gap;
+	uint2 dims;
+	positionDepth = Skylighting::ZenithProject(positionMS).z;
+	if (!Skylighting::SampleZenith(FarZenithDepth, positionMS, gap, dims))
 		return -1;
-	return positionDepth > occluderDepth ? 1 : 0;
+	return gap > 0 ? 1 : 0;
 }
 
 static const float kFarCoverFade = 16.0;    // game units under a roof over which a point counts as covered
@@ -84,8 +87,8 @@ float3 FarLightMS(float3 positionMS, float3 nWS, float3 dWS, float covered = -1.
 	[branch] if (fade > 0)
 	{
 #if defined(SKYLIGHTING) && defined(FAR_ZENITH_REGISTER)
-		float receiverDepth, receiverOccluder;
-		const bool receiverCaptured = FarCoverage(posMS, receiverDepth, receiverOccluder) >= 0;
+		float receiverDepth;
+		const bool receiverCaptured = FarCoverage(posMS, receiverDepth) >= 0;
 		float receiverRoof = roofDepth;
 		const float receiverCovered = covered >= 0 ? covered : (receiverCaptured ? FarCoveredShare(posMS, 0.0, receiverRoof) : 0.0);
 		const float roofBand = max(abs(mul(SharedData::skylightingSettings.ZenithViewProj, float4(0, 0, 1, 0)).z) * cell.z * 0.5, 1e-8);
@@ -108,8 +111,8 @@ float3 FarLightMS(float3 positionMS, float3 nWS, float3 dWS, float covered = -1.
 #if defined(SKYLIGHTING) && defined(FAR_ZENITH_REGISTER)
 			[branch] if (receiverCaptured)
 			{
-				float cellDepth, cellOccluder;
-				const int cellCoverage = FarCoverage(cellMS, cellDepth, cellOccluder);
+				float cellDepth;
+				const int cellCoverage = FarCoverage(cellMS, cellDepth);
 				const float aboveRoof = saturate((receiverRoof - cellDepth) / roofBand + 0.5);
 				const float skip = cellCoverage == 1 ? 1.0 - receiverCovered : (cellCoverage == 0 ? receiverCovered * aboveRoof : 0.0);
 				w *= lerp(1.0, kFarMinCellWeight, skip);
