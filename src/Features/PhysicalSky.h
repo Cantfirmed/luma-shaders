@@ -334,6 +334,7 @@ struct PhysicalSky final : public Feature
 		float3 fullMean{};
 		float3 currentMean{};
 		std::string texturePath;  // bound texture the values were measured for
+		bool linearLighting = false;
 	};
 	std::array<MoonPhotometry, 2> moonPhotometry;  // Masser, Secunda
 
@@ -713,6 +714,9 @@ struct PhysicalSky final : public Feature
 	bool EnsureCloudAmbientTransportResources();
 	/** @brief Creates the full-resolution cloud targets on first use; on failure disables volumetric clouds for the session. @return True when they exist. */
 	bool EnsureVolumetricScreenResources();
+	void ReleaseVolumetricScreenResources();
+	uint32_t volumetricIdleFrames = 0;
+	static constexpr uint32_t kVolumetricIdleReleaseFrames = 600;
 	bool volumetricScreenResourcesFailed = false;
 	/** @brief Clears every cloud output to white transmittance and black luminance. */
 	void ClearVolumetricToNeutral();

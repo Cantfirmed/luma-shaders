@@ -778,10 +778,6 @@ void SnowDeformation::SetupResources()
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		srvDesc.Texture2D.MipLevels = 1;
 
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-		uavDesc.Format = desc.Format;
-		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-
 		D3D11_TEXTURE2D_DESC activityDesc = desc;
 		activityDesc.Width = kSlots;
 		activityDesc.Height = kSlots;
@@ -793,16 +789,9 @@ void SnowDeformation::SetupResources()
 			level.tileSize = level.cellSize * static_cast<float>(kTileTexels);
 			level.fadeStart = kFadeStartTiles * level.tileSize;
 			level.fadeEnd = kFadeEndTiles * level.tileSize;
-			level.texture = new Texture2D(desc, i == 0 ? "SnowDeformation::Field" : "SnowDeformation::FieldCoarse");
-			level.texture->CreateSRV(srvDesc);
-			level.texture->CreateUAV(uavDesc);
 			level.activityTexture = new Texture2D(activityDesc, i == 0 ? "SnowDeformation::Activity" : "SnowDeformation::ActivityCoarse");
 			level.activityTexture->CreateSRV(srvDesc);
 		}
-
-		beforeTexture = new Texture2D(desc, "SnowDeformation::FieldBefore");
-		beforeTexture->CreateSRV(srvDesc);
-		beforeTexture->CreateUAV(uavDesc);
 	}
 
 	tileList = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<TileEntry>(kMaxTileEntries), kMaxTileEntries, "SnowDeformation::TileList");
@@ -944,6 +933,53 @@ bool SnowDeformation::EnsureShaders()
 	if (shaderCompileFailed)
 		logger::error("[SnowDeformation] Shader compilation failed, prints are disabled until the shader cache is cleared");
 	return !shaderCompileFailed;
+}
+
+void SnowDeformation::EnsureFieldTextures()
+{
+	if (beforeTexture)
+		return;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = kTexels;
+	desc.Height = kTexels;
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R32_FLOAT;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = desc.Format;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MipLevels = 1;
+
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+	uavDesc.Format = desc.Format;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+
+	const float zeros[4] = {};
+	auto create = [&](const char* a_name) {
+		auto* texture = new Texture2D(desc, a_name);
+		texture->CreateSRV(srvDesc);
+		texture->CreateUAV(uavDesc);
+		globals::d3d::context->ClearUnorderedAccessViewFloat(texture->uav.get(), zeros);
+		return texture;
+	};
+	levels[0].texture = create("SnowDeformation::Field");
+	levels[1].texture = create("SnowDeformation::FieldCoarse");
+	beforeTexture = create("SnowDeformation::FieldBefore");
+}
+
+void SnowDeformation::ReleaseFieldTextures()
+{
+	for (auto& level : levels) {
+		delete level.texture;
+		level.texture = nullptr;
+	}
+	delete beforeTexture;
+	beforeTexture = nullptr;
 }
 
 bool SnowDeformation::IsActiveContext() const
@@ -2121,11 +2157,14 @@ void SnowDeformation::UpdateField()
 	if (!active) {
 		if (windowValid)
 			ClearField();
+		if (beforeTexture && ++inactiveFrames > kReleaseInactiveFrames)
+			ReleaseFieldTextures();
 		std::scoped_lock lock(stampLock);
 		pendingStamps.clear();
 		return;
 	}
-	if (globals::state->isMapMenuOpen || !EnsureShaders() || !beforeTexture || !globals::state->sharedDataCB || !globals::state->featureDataCB)
+	inactiveFrames = 0;
+	if (globals::state->isMapMenuOpen || !EnsureShaders() || !globals::state->sharedDataCB || !globals::state->featureDataCB)
 		return;
 
 	auto player = globals::game::player;
@@ -2134,6 +2173,7 @@ void SnowDeformation::UpdateField()
 		return;
 	const RE::NiPoint3 position = player->GetPosition();
 	const RE::FormID worldspace = worldspaceForm->GetFormID();
+	EnsureFieldTextures();
 	if (!windowValid || worldspace != windowWorldspace)
 		ClearField();
 	windowValid = true;
@@ -2755,18 +2795,46 @@ void SnowDeformation::BeginLandscapeDraw(RE::BSRenderPass* a_pass, DrawKind a_ki
 
 bool SnowDeformation::BeginDecalDraw(RE::BSRenderPass* a_pass)
 {
+	if (!a_pass || !a_pass->geometry)
+		return false;
+	auto* geometry = a_pass->geometry;
 	auto property = a_pass->shaderProperty;
 	using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 	if (!property || !property->flags.any(Flag::kDecal, Flag::kDynamicDecal) || IsReflectionPass())
 		return false;
+
+	bool registered = false;
 	{
 		std::scoped_lock lock(decalLock);
-		if (!decalGeometries.contains(a_pass->geometry))
+		registered = decalGeometries.contains(geometry);
+	}
+
+	// dynamic bloodpool framework
+	const auto* poolRoot = registered ? nullptr : geometry->parent;
+	if (!registered) {
+		const auto* shapeName = geometry->name.c_str();
+		const auto* rootName = poolRoot ? poolRoot->name.c_str() : nullptr;
+		if (!shapeName || !rootName || std::string_view(rootName) != "DynamicDecal")
+			return false;
+		const std::string_view shape(shapeName);
+		if (!shape.starts_with("Decal:") && !shape.starts_with("DecalExt:"))
 			return false;
 	}
-	const auto& bound = a_pass->geometry->worldBound;
+
+	const auto& bound = geometry->worldBound;
 	if (!(OverlapsActivity(bound) || InBlanketRange(bound)))
 		return false;
+
+	if (poolRoot) {
+		// on land only
+		constexpr float kLandTolerance = 6.0f;
+		const auto& position = poolRoot->world.translate;
+		auto tes = globals::game::tes;
+		float landZ = 0.0f;
+		if (!tes || !IsFinite(position) || !tes->GetLandHeight(position, landZ) ||
+			!std::isfinite(landZ) || std::abs(position.z - landZ) > kLandTolerance)
+			return false;
+	}
 
 	ID3D11VertexShader* vertexShader = nullptr;
 	globals::d3d::context->VSGetShader(&vertexShader, nullptr, nullptr);
@@ -2884,7 +2952,9 @@ void SnowDeformation::ApplyDrawState()
 	ID3D11Buffer* constants = drawConstants->CB();
 	ID3D11ShaderResourceView* blanket = blanketTexture ? blanketTexture->srv.get() : nullptr;
 	ID3D11ShaderResourceView* hullResources[5] = { nullptr, levels[0].activityTexture->srv.get(), blanket, nullptr, levels[1].activityTexture->srv.get() };
-	ID3D11ShaderResourceView* domainResources[5] = { levels[0].texture->srv.get(), levels[0].activityTexture->srv.get(), blanket, levels[1].texture->srv.get(), levels[1].activityTexture->srv.get() };
+	ID3D11ShaderResourceView* fine = levels[0].texture ? levels[0].texture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* coarse = levels[1].texture ? levels[1].texture->srv.get() : nullptr;
+	ID3D11ShaderResourceView* domainResources[5] = { fine, levels[0].activityTexture->srv.get(), blanket, coarse, levels[1].activityTexture->srv.get() };
 	ID3D11SamplerState* sampler = fieldSampler.get();
 
 	context->HSSetConstantBuffers(0, 1, &constants);

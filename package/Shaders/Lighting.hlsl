@@ -1126,7 +1126,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		furSample = FurShells::TexShell.SampleBias(SampColorSampler, uv, SharedData::MipBias);
 		furCoverage = FurShells::GetCoverage(FurShells::GetStrandAlpha(furSample), FurShells::GetThreshold(input.FurShell), uv);
-		if (FurShells::IsRootCovered(input.FurRoot, fwidth(input.FurRoot.w)) || furCoverage.Value < screenNoise)
+		if (furCoverage.Value * (1.0 - FurShells::GetRootCover(input.FurRoot)) <= screenNoise)
 			discard;
 	}
 #		if !defined(MODELSPACENORMALS)
@@ -3149,7 +3149,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float3 directionalAmbientColor = Color::Ambient(max(0, mul(DirectionalAmbient, float4(ambientNormal, 1.0))));
 
 #	if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL) {
+	// ibl makes eyes glow, the lids don't block it
+#		if defined(EYE)
+	const bool iblAmbient = false;
+#		else
+	const bool iblAmbient = SharedData::iblSettings.EnableIBL;
+#		endif
+	if (iblAmbient) {
 		if (SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection) {
 			directionalAmbientColor = ImageBasedLighting::GetStaticDiffuseIBL(ambientNormal, SampColorSampler);
 		}
@@ -3198,7 +3204,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif  // defined (HAIR)
 
 #	if defined(IBL)
-	if (SharedData::iblSettings.EnableIBL) {
+	if (iblAmbient) {
 		if (!(SharedData::iblSettings.UseStaticIBL && !inWorld && !inReflection)) {
 			directionalAmbientColor = ImageBasedLighting::GetDiffuseIBL(directionalAmbientColor, -ambientNormal, input.WorldPosition.xyz);
 		}
@@ -3652,6 +3658,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 #		else
 	psout.Masks = float4(0, 0, masksZ, psout.Diffuse.w);
+#		endif
+	// marks eyes for DeferredCompositeCS
+#		if defined(EYE)
+	psout.Masks.xy = float2(0.0, 4.0);
 #		endif
 
 	// Stored as 1 - vertexAO so the cleared default (0) means no occlusion

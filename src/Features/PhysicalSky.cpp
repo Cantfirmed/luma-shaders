@@ -317,9 +317,9 @@ namespace
 		auto* property = moon && moon->moonMesh ? skyrim_cast<RE::BSSkyShaderProperty*>(moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get()) : nullptr;
 		const auto* bound = property ? property->GetBaseTexture() : nullptr;
 		const std::string_view boundPath = bound ? bound->name.c_str() : "";
-		if (boundPath == photometry.texturePath)
+		if (boundPath == photometry.texturePath && linearLighting == photometry.linearLighting)
 			return;
-		photometry = { .texturePath = std::string(boundPath) };
+		photometry = { .texturePath = std::string(boundPath), .linearLighting = linearLighting };
 		const auto full = bound ? MoonTexture::GetMeanColor(moon->stateTextures[RE::Moon::Phases::Phase::kFull].c_str(), linearLighting) : std::nullopt;
 		const auto current = full ? MoonTexture::GetMeanColor(boundPath, linearLighting) : std::nullopt;
 		const float fullLuminance = full ? GetWorkingLuminance(*full) : 0.f;
@@ -2008,7 +2008,12 @@ void PhysicalSky::Reset()
 	}
 	UpdateCloudWind();
 	UpdateCloudStorm(worldspaceID);
-	const bool volumetricCloudsActive = IsActive() && VolumetricCloudsEnabled() && EnsureVolumetricScreenResources();
+	const bool volumetricCloudsWanted = IsActive() && VolumetricCloudsEnabled();
+	if (volumetricCloudsWanted)
+		volumetricIdleFrames = 0;
+	else if (texVolTr && ++volumetricIdleFrames > kVolumetricIdleReleaseFrames)
+		ReleaseVolumetricScreenResources();
+	const bool volumetricCloudsActive = volumetricCloudsWanted && EnsureVolumetricScreenResources();
 	voxelCloudManager.Update(settings.voxelClouds, worldspaceID, volumetricCloudsActive);
 	if (volumetricCloudsActive)
 		localNdfManager.Update(settings.cloudMap, ndfTexManager, worldspaceID);

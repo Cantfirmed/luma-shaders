@@ -215,7 +215,9 @@ private:
 	bool AlbedoMapReady() const { return albedoSplatCS && albedoMapCS && texAlbedoSplat; }
 	/// Builds the radiance mip chain: tent-filtered when the downsample shader compiled, else GenerateMips.
 	void BuildRadianceMips();
-	/// (Re)creates the far-layer texture for the chosen resolution; no-op when it already matches.
+	void SetupTextures();
+	void ReleaseTextures();
+	/// (Re)creates the far-layer texture for the chosen resolution, or frees it when unused.
 	void SetupFarResources();
 	/// Whether the far layer can be built this frame: enabled, outdoors, with Skylighting's probes.
 	bool FarLayerActive() const;

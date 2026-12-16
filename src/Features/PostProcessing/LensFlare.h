@@ -158,8 +158,15 @@ struct LensFlare : public PostProcessFeature
 
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
+	virtual void ReleaseIdleResources() override;
 	void CompileComputeShaders();
 	void CreateFFTTextures(uint resolution);
+	bool EnsureTextures();
+	void ReleaseTextures();
+	uint32_t idleFrames = 0;
+	uint32_t textureFailFrame = 0u - kTextureRetryFrames;
+	static constexpr uint32_t kIdleReleaseFrames = 600;
+	static constexpr uint32_t kTextureRetryFrames = 300;
 
 	virtual void RestoreDefaultSettings() override;
 	virtual void LoadSettings(json&) override;

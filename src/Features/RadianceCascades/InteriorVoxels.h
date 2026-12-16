@@ -87,6 +87,7 @@ public:
 	void Gather();
 	// forgets the grid, so the next cell starts over
 	void Reset();
+	void Release();
 
 	// half rate runs both steps when the grid changed, or when the engine just drew a shadow map a light waits for
 	bool NeedsFullUpdate() const;
@@ -290,6 +291,8 @@ private:
 	void TraceSun();
 	void CopyStats();
 	void ReadStats();
+	bool EnsureCellBuffers();
+	void ReleaseCellBuffers();
 
 	eastl::unique_ptr<ConstantBuffer> voxelCB = nullptr;
 	eastl::unique_ptr<Texture3D> brickMap = nullptr;
@@ -365,6 +368,7 @@ private:
 	std::mutex doorLock;
 	std::vector<RE::ObjectRefHandle> doorEvents;
 	bool built = false;
+	bool cellBuffersFailed = false;
 	bool warm = false;
 	bool conesDirty = false;
 	bool retraceAll = false;

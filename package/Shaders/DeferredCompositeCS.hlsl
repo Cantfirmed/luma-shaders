@@ -224,6 +224,11 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 
 		float3 finalIrradiance = 0;
 
+#	if defined(IBL)
+		// eyes (mask profile 4) skip ibl
+		const bool iblLit = SharedData::iblSettings.EnableIBL && MasksTexture[dispatchID.xy].y < 3.5;
+#	endif
+
 		float directionalAmbientColorSpecular = Color::RGBToLuminance(Color::Ambient(max(0, SharedData::GetAmbient(R)))) * Color::ReflectionNormalisationScale;
 
 #	if defined(SKYLIGHTING)
@@ -234,7 +239,7 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 #	endif
 
 #	if defined(IBL)
-		if (SharedData::iblSettings.EnableIBL) {
+		if (iblLit) {
 			float3 envSample = EnvTexture.SampleLevel(LinearSampler, R, level);
 			float3 fullSample = EnvReflectionsTexture.SampleLevel(LinearSampler, R, level);
 			float3 envSpecular, skySpecular;

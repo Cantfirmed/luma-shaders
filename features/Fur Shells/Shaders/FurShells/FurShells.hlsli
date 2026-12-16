@@ -27,12 +27,40 @@ namespace FurShells
 		return SingleChannel > 0.0 ? shellSample.r : shellSample.a;
 	}
 
-	bool IsRootCovered(float4 rootPosition, float rootSlope)
+	static const float RootSlopeBias = 0.25;
+
+	float GetRootCover(float4 rootPosition)
 	{
-		float2 uv = rootPosition.xy / rootPosition.w * float2(0.5, -0.5) + 0.5;
-		float sceneDepth = SharedData::GetScreenDepth(TexDepth.Load(SharedData::ConvertUVToSampleCoord(uv)).x);
-		float bias = 0.03 + rootSlope + 2e-8 * rootPosition.w * rootPosition.w;
-		return RootTest > 0.0 && rootPosition.w > 0.0 && all(uv == saturate(uv)) && sceneDepth < rootPosition.w - bias;
+		const float2 uv = rootPosition.xy / rootPosition.w * float2(0.5, -0.5) + 0.5;
+		const float2 texel = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv) * SharedData::BufferDim.xy;
+		const float2 texelDx = ddx(texel);
+		const float2 texelDy = ddy(texel);
+		const float2 depthSlope = float2(ddx(rootPosition.w), ddy(rootPosition.w));
+		const float determinant = texelDx.x * texelDy.y - texelDx.y * texelDy.x;
+
+		float2 gradient = 0.0;
+		float slope = abs(depthSlope.x) + abs(depthSlope.y);
+		[flatten] if (determinant > 0.25 && determinant < 4.0)
+		{
+			gradient = float2(depthSlope.x * texelDy.y - depthSlope.y * texelDx.y, depthSlope.y * texelDx.x - depthSlope.x * texelDy.x) / determinant;
+			slope = RootSlopeBias * (abs(gradient.x) + abs(gradient.y));
+		}
+
+		// blend four depth tests, a single one flickers with taa jitter
+		const float bias = 0.03 + slope + 2e-8 * rootPosition.w * rootPosition.w;
+		const float2 corner = texel - 0.5;
+		const int2 base = int2(floor(corner));
+		const float2 weight = corner - float2(base);
+		const int2 last = int2(SharedData::BufferDim.xy) - 1;
+		float4 covered;
+		[unroll] for (uint i = 0; i < 4; ++i)
+		{
+			const int2 coord = clamp(base + int2(i & 1, i >> 1), 0, last);
+			const float rootDepth = rootPosition.w + dot(gradient, float2(coord) + 0.5 - texel);
+			covered[i] = SharedData::GetScreenDepth(TexDepth.Load(int3(coord, 0)).x) < rootDepth - bias ? 1.0 : 0.0;
+		}
+		const float cover = lerp(lerp(covered.x, covered.y, weight.x), lerp(covered.z, covered.w, weight.x), weight.y);
+		return RootTest > 0.0 && rootPosition.w > 0.0 && all(uv == saturate(uv)) ? cover : 0.0;
 	}
 
 	static const float CoverageSpread = 0.75;

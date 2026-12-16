@@ -111,6 +111,8 @@ public:
 
 	// cached variables
 	bool queuedResetSkylighting = true;
+	uint32_t interiorFrames = 0;
+	static constexpr uint32_t kReleaseInteriorFrames = 60;
 	bool inOcclusion = false;
 	// World height of the probe grid's bottom layer, from the snapped grid origin.
 	float probeGridBottomZ = -FLT_MAX;
@@ -127,6 +129,9 @@ public:
 
 	/** @brief Clears the accumulation frames array to force a full rebuild of skylighting probes. */
 	void ResetSkylighting();
+	void EnsureProbeVolumes();
+	void ReleaseProbeVolumes();
+	void BindProbeVolumes();
 	void CaptureShadowCascadeSRV();
 
 	std::chrono::time_point<std::chrono::system_clock> lastUpdateTimer = std::chrono::system_clock::now();

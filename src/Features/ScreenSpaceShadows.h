@@ -1,6 +1,9 @@
 #pragma once
 
+#include <map>
+
 #include "Buffer.h"
+#include "Utils/AsyncShaderSet.h"
 
 struct ScreenSpaceShadows : Feature
 {
@@ -60,7 +63,9 @@ public:
 	ID3D11SamplerState* pointBorderSampler = nullptr;
 
 	ConstantBuffer* raymarchCB = nullptr;
-	ID3D11ComputeShader* raymarchCS = nullptr;
+	std::map<uint, winrt::com_ptr<ID3D11ComputeShader>> raymarchShaders;
+	std::map<uint, std::string> raymarchSampleCountText;  // queued compiles point into this, never clear
+	Util::AsyncShaderSet pendingRaymarchShaders;
 
 	Texture2D* screenSpaceShadowsTexture = nullptr;
 
@@ -72,14 +77,13 @@ public:
 
 	/** @brief Releases the compiled raymarch compute shader for recompilation. */
 	virtual void ClearShaderCache() override;
-	/** @brief Releases the raymarch compute shader so it is recompiled on next use. */
+	/** @brief Drops the raymarch shaders and cancels queued compiles. */
 	void InvalidateRaymarchShaders();
 	/** @brief Calculates the resolution-scaled and quantized sample count for the raymarch shader. */
 	uint GetScaledSampleCount();
-	uint lastCompiledSampleCount = 0;
 	/**
-	 * @brief Returns the compiled raymarch compute shader, recompiling if the sample count changed.
-	 * @return The compiled ID3D11ComputeShader, or nullptr on failure.
+	 * @brief Returns the raymarch shader for the current sample count, compiled in the background.
+	 * @return The shader, the closest ready one while it compiles, or nullptr.
 	 */
 	ID3D11ComputeShader* GetComputeRaymarch();
 

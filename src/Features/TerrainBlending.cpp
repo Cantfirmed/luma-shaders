@@ -279,8 +279,16 @@ void TerrainBlending::BlendPrepassDepths()
 	context->CopyResource(REX::W32::AsReal(terrainDepth.texture), REX::W32::AsReal(mainDepth.texture));
 	globals::profiler->EndPass();
 
+	context->PSSetShaderResources(55, 1, REX::W32::AsReal(&terrainDepth.depthSRV));
+
 	if (globals::state->frameAnnotations)
 		globals::state->EndPerfEvent();
+}
+
+bool TerrainBlending::IsBlendedTerrainPass(RE::BSRenderPass* a_pass) const
+{
+	auto geometry = a_pass->geometry;
+	return !geometry || (geometry->worldBound.center.GetDistance(eyePosition) - geometry->worldBound.radius) <= 1024.0f;
 }
 
 void TerrainBlending::ClearShaderCache()
@@ -354,13 +362,7 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 	if (shaderCache->IsEnabled() && singleton.settings.Enabled) {
 		if (singleton.renderDepth) {
 			// Entering or exiting terrain depth section
-			bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape);
-
-			if (inTerrain && a_pass->geometry) {
-				if ((a_pass->geometry->worldBound.center.GetDistance(singleton.eyePosition) - a_pass->geometry->worldBound.radius) > 1024.0f) {
-					inTerrain = false;
-				}
-			}
+			bool inTerrain = a_pass->shaderProperty && a_pass->shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape) && singleton.IsBlendedTerrainPass(a_pass);
 
 			if (singleton.renderTerrainDepth != inTerrain) {
 				if (!inTerrain)
@@ -376,7 +378,8 @@ void TerrainBlending::Hooks::BSBatchRenderer__RenderPassImmediately::thunk(RE::B
 		} else if (globals::state->inWorld) {
 			if (auto shaderProperty = a_pass->shaderProperty) {
 				if (a_pass->shader->shaderType.get() == RE::BSShader::Type::Lighting) {
-					if (shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
+					// far chunks don't blend, draw them in place
+					if (shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape) && singleton.IsBlendedTerrainPass(a_pass)) {
 						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
 						singleton.terrainRenderPasses.push_back(call);
 						return;

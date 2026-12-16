@@ -115,10 +115,6 @@ namespace
 void InteriorVoxels::SetupResources()
 {
 	voxelCB = eastl::make_unique<ConstantBuffer>(ConstantBufferDesc<VoxelCB>(), "RadianceCascades::VoxelCB");
-	occupancy = MakeGpuBuffer(kBrickCap * kBrickWords, "RadianceCascades::VoxelOccupancy");
-	cellInfo = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellInfo");
-	radiance = MakeGpuBuffer(kBrickCap * kBrickCells * kCellFaces, "RadianceCascades::VoxelRadiance");
-	brickCoords = MakeGpuBuffer(kBrickCap, "RadianceCascades::VoxelBrickCoords");
 	lights = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<LightLimitFix::LightData>((uint64_t)kMaxLights, false, true), kMaxLights, "RadianceCascades::VoxelLights");
 	lights->CreateSRV();
 	slotKeys = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<uint>((uint64_t)kMaxLights, false, true), kMaxLights, "RadianceCascades::VoxelSlotKeys");
@@ -127,25 +123,10 @@ void InteriorVoxels::SetupResources()
 	cones->CreateSRV();
 	jobs = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<Job>((uint64_t)kMaxLights, false, true), kMaxLights, "RadianceCascades::VoxelVisibilityJobs");
 	jobs->CreateSRV();
-	brickLights = MakeGpuBuffer(kBrickCap * kBrickLights, "RadianceCascades::VoxelBrickLights");
-	cellVisibility = MakeGpuBuffer(kBrickCap * kBrickCells * kVisibilityWords, "RadianceCascades::VoxelCellVisibility");
 	textureAlbedo = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<float4>((uint64_t)kMaxTextures, true, false), kMaxTextures, "RadianceCascades::VoxelTextureAlbedo");
 	textureAlbedo->CreateSRV();
 	textureAlbedo->CreateUAV();
-	cellInstance = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellInstance");
-	cellTint = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellTint");
-	cellAlbedo = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellAlbedo");
-	cellBounce = MakeGpuBuffer(kBrickCap * kBrickCells * 2, "RadianceCascades::VoxelCellBounce");  // kCellSides
-	cellSpread = MakeGpuBuffer(kBrickCap * kBrickCells * 2, "RadianceCascades::VoxelCellSpread");
-	sideList = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelSideList");
-	sideLinks = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelSideLinks");
-	hitSpans = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<uint64_t>((uint64_t)kBrickCap * kBrickCells, true, false), kBrickCap * kBrickCells, "RadianceCascades::VoxelHitSpans");
-	hitSpans->CreateSRV();
-	hitSpans->CreateUAV();
 	hitWords = MakeCounters(1, "RadianceCascades::VoxelHitWords");
-	cellSun = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellSun");
-	brickMip = MakeGpuBuffer(kBrickCap * kMipWords, "RadianceCascades::VoxelBrickMip");
-	blockMip = MakeGpuBuffer(kMaxBlocks * kMipWords, "RadianceCascades::VoxelBlockMip");
 
 	// brick count for the light pass's indirect dispatch
 	D3D11_BUFFER_DESC argsDesc{};
@@ -192,6 +173,73 @@ void InteriorVoxels::SetupResources()
 	Reset();
 }
 
+bool InteriorVoxels::EnsureCellBuffers()
+{
+	if (blockMip)
+		return true;
+	if (cellBuffersFailed)
+		return false;
+	try {
+		occupancy = MakeGpuBuffer(kBrickCap * kBrickWords, "RadianceCascades::VoxelOccupancy");
+		cellInfo = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellInfo");
+		radiance = MakeGpuBuffer(kBrickCap * kBrickCells * kCellFaces, "RadianceCascades::VoxelRadiance");
+		brickCoords = MakeGpuBuffer(kBrickCap, "RadianceCascades::VoxelBrickCoords");
+		brickLights = MakeGpuBuffer(kBrickCap * kBrickLights, "RadianceCascades::VoxelBrickLights");
+		cellVisibility = MakeGpuBuffer(kBrickCap * kBrickCells * kVisibilityWords, "RadianceCascades::VoxelCellVisibility");
+		cellInstance = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellInstance");
+		cellTint = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellTint");
+		cellAlbedo = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellAlbedo");
+		cellBounce = MakeGpuBuffer(kBrickCap * kBrickCells * 2, "RadianceCascades::VoxelCellBounce");  // kCellSides
+		cellSpread = MakeGpuBuffer(kBrickCap * kBrickCells * 2, "RadianceCascades::VoxelCellSpread");
+		sideList = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelSideList");
+		sideLinks = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelSideLinks");
+		hitSpans = eastl::make_unique<StructuredBuffer>(StructuredBufferDesc<uint64_t>((uint64_t)kBrickCap * kBrickCells, true, false), kBrickCap * kBrickCells, "RadianceCascades::VoxelHitSpans");
+		hitSpans->CreateSRV();
+		hitSpans->CreateUAV();
+		cellSun = MakeGpuBuffer(kBrickCap * kBrickCells, "RadianceCascades::VoxelCellSun");
+		brickMip = MakeGpuBuffer(kBrickCap * kMipWords, "RadianceCascades::VoxelBrickMip");
+		blockMip = MakeGpuBuffer(kMaxBlocks * kMipWords, "RadianceCascades::VoxelBlockMip");
+	} catch (const std::exception& e) {
+		logger::warn("[RadianceCascades] Interior voxel buffers could not be created ({}); the interior layer stays off for this cell.", e.what());
+		ReleaseCellBuffers();
+		cellBuffersFailed = true;
+		return false;
+	}
+	return true;
+}
+
+void InteriorVoxels::ReleaseCellBuffers()
+{
+	occupancy = nullptr;
+	cellInfo = nullptr;
+	radiance = nullptr;
+	brickCoords = nullptr;
+	brickLights = nullptr;
+	cellVisibility = nullptr;
+	cellInstance = nullptr;
+	cellTint = nullptr;
+	cellAlbedo = nullptr;
+	cellBounce = nullptr;
+	cellSpread = nullptr;
+	sideList = nullptr;
+	sideLinks = nullptr;
+	hitSpans = nullptr;
+	cellSun = nullptr;
+	brickMip = nullptr;
+	blockMip = nullptr;
+	brickMap = nullptr;
+	instanceEmit = nullptr;
+	instanceTexture = nullptr;
+}
+
+void InteriorVoxels::Release()
+{
+	if (!occupancy && !brickMap && !hits)
+		return;
+	ReleaseCellBuffers();
+	Reset();
+}
+
 void InteriorVoxels::CompileShaders()
 {
 	voxelizeCS.attach(reinterpret_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\RadianceCascades\\InteriorVoxelizeCS.hlsl", {}, "cs_5_0")));
@@ -220,6 +268,7 @@ void InteriorVoxels::Reset()
 	sidesDirty = true;
 	hitStage = HitStage::kCount;
 	hits = nullptr;
+	cellBuffersFailed = false;
 	ForgetLights();
 	pending.clear();
 	watched.clear();
@@ -251,6 +300,9 @@ bool InteriorVoxels::Update(RE::TESObjectCELL* a_cell)
 	// the engine sends TESCellFullyLoadedEvent as it sets this, once every reference's 3D is in
 	const auto* loaded = a_cell ? a_cell->GetRuntimeData().loadedData : nullptr;
 	if (!loaded || !loaded->refsFullyLoaded) {
+		return false;
+	}
+	if (!EnsureCellBuffers()) {
 		return false;
 	}
 	Build(a_cell);

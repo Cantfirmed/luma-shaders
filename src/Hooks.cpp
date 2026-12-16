@@ -1232,7 +1232,10 @@ namespace Hooks
 				if (collectStats)
 					hiz.stats.renderModeCalls[renderMode].fetch_add(1, std::memory_order_relaxed);
 
+				// opening detection needs every sun caster
+				const auto& interiorSun = globals::features::interiorSun;
 				const bool allowCulling = pass != 0 && hiz.CullsRenderMode(renderMode) &&
+				                          !(pass == HiZOcclusion::kSunShadowPass && interiorSun.isInteriorWithSun && interiorSun.settings.DetectOpenings) &&
 				                          (pass != HiZOcclusion::kCameraPass || HiZOcclusion::IsMainViewRegistration(renderMode, accum)) &&
 				                          !globals::features::skylighting.inOcclusion &&
 				                          !(globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) &&

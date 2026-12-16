@@ -382,6 +382,8 @@ private:
 	bool InBlanketRange(const RE::NiBound& a_bound) const;
 	void ClearLevel(Level& a_level);
 	void ClearField();
+	void EnsureFieldTextures();
+	void ReleaseFieldTextures();
 	void UpdateField();
 	void GatherStamps();
 	void MeasureBlanket();
@@ -427,6 +429,8 @@ private:
 
 	std::array<Level, kLevels> levels{};
 	Texture2D* beforeTexture = nullptr;
+	uint32_t inactiveFrames = 0;
+	static constexpr uint32_t kReleaseInactiveFrames = 600;
 	eastl::unique_ptr<ConstantBuffer> updateConstants;
 	eastl::unique_ptr<ConstantBuffer> drawConstants;
 	eastl::unique_ptr<StructuredBuffer> tileList;
