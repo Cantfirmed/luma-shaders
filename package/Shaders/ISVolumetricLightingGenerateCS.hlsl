@@ -20,7 +20,6 @@ RWTexture3D<float> DensityRW : register(u0);
 #	include "Common/SharedData.hlsli"
 
 #	include "Common/ShadowSampling.hlsli"
-#	include "Common/WindowShadow.hlsli"
 
 #	if defined(PHYSICAL_SKY)
 #		include "PhysicalSky/Common.hlsli"
@@ -50,15 +49,6 @@ cbuffer PerTechnique : register(b0)
 	float DensityContribution : packoffset(c23.z);
 }
 
-// Interiors average several points per cell, so a narrow window shaft is not missed between cell centers.
-static const uint InteriorCellSampleCount = 4;
-static const float3 InteriorCellOffsets[InteriorCellSampleCount] = {
-	float3(-3, -1, -2) / 8,
-	float3(3, 1, -2) / 8,
-	float3(1, -3, 2) / 8,
-	float3(-1, 3, 2) / 8
-};
-
 float SunVisibility(float3 positionWS, float shadowMapDepth)
 {
 	bool lit = !SharedData::InInterior;
@@ -69,37 +59,80 @@ float SunVisibility(float3 positionWS, float shadowMapDepth)
 		float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
 
 		float3 positionLS = mul(transpose(lightProjectionMatrix), float4(positionWS, 1)).xyz;
-		// Matches the window test of the surface lighting; unbound entry maps count as fully open.
-		lit = !SharedData::InInterior || WindowShadow::Visibility(cascadeIndex, positionLS, false) > 0.0;
+		float shadowMapValue = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascadeIndex), 0);
+		lit = shadowMapValue >= positionLS.z - shadowMapThreshold;
 
-		[branch] if (lit)
-		{
-			float shadowMapValue = ShadowmapTex.SampleLevel(ShadowmapSampler, float3(positionLS.xy, cascadeIndex), 0);
-			lit = shadowMapValue >= positionLS.z - shadowMapThreshold;
-
-			if (EnableShadowCasting < 0.5) {
-				float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
-				lit = lit && shadowMapVLValue >= positionLS.z - shadowMapThreshold;
-			}
+		if (EnableShadowCasting < 0.5) {
+			float shadowMapVLValue = ShadowmapVLTex.SampleLevel(ShadowmapVLSampler, float3(positionLS.xy, cascadeIndex), 0);
+			lit = lit && shadowMapVLValue >= positionLS.z - shadowMapThreshold;
 		}
 	}
 	return lit;
 }
 
-float InteriorSunCoverage(float3 cellCenter)
+groupshared uint MinSliceThickness;
+
+float ViewDepth(float ndcDepth)
 {
-	float coverage = 0;
-	[unroll] for (uint i = 0; i < InteriorCellSampleCount; ++i)
-	{
-		float3 sampleUv = saturate(cellCenter + InteriorCellOffsets[i] * rcp(TextureDimensions.xyz));
-		float depth = InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, sampleUv.z, 0);
-		float4 positionWS = mul(CameraViewProjInverse, float4(2 * sampleUv.x - 1, 1 - 2 * sampleUv.y, depth, 1));
-		coverage += SunVisibility(positionWS.xyz * rcp(positionWS.w), depth);
-	}
-	return coverage / InteriorCellSampleCount;
+	return rcp(CameraViewProjInverse[3].z * ndcDepth + CameraViewProjInverse[3].w);
 }
 
-[numthreads(32, 32, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
+float NdcDepth(float viewDepth)
+{
+	return (rcp(viewDepth) - CameraViewProjInverse[3].w) / CameraViewProjInverse[3].z;
+}
+
+float SliceViewDepth(float sliceUv)
+{
+	return ViewDepth(InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, sliceUv, 0));
+}
+
+float ShadowTexelSize(uint cascadeIndex)
+{
+	uint3 dimensions;
+	ShadowmapTex.GetDimensions(dimensions.x, dimensions.y, dimensions.z);
+	float4x3 lightProjectionMatrix = ShadowMapProj[cascadeIndex];
+	return rcp(length(float3(lightProjectionMatrix[0][0], lightProjectionMatrix[1][0], lightProjectionMatrix[2][0])) * dimensions.x);
+}
+
+float InteriorSliceVisibility(float3 positionEnd, float3 depthUv, float depthEnd, uint2 pixel)
+{
+	if (EndSplitDistances.z < depthEnd) {
+		return 0;
+	}
+
+	float depthStart = InverseRepartitionTex.SampleLevel(InverseRepartitionSampler, max(depthUv.z - rcp(TextureDimensions.z), 0), 0);
+	float viewDepthStart = ViewDepth(depthStart);
+	float viewDepthEnd = ViewDepth(depthEnd);
+	float thickness = viewDepthEnd - viewDepthStart;
+	if (thickness <= 0) {
+		return 0;
+	}
+
+	float4 positionStart = mul(CameraViewProjInverse, float4(2 * depthUv.x - 1, 1 - 2 * depthUv.y, depthStart, 1));
+	positionStart *= rcp(positionStart.w);
+
+	uint cascadeIndex = 0;
+	if (depthEnd > EndSplitDistances.x) {
+		cascadeIndex = 1;
+	}
+	if (ShadowMapCount >= 3.0f && depthEnd > EndSplitDistances.y) {
+		cascadeIndex = 2;
+	}
+
+	uint sampleCount = (uint)clamp(ceil(thickness / (2 * ShadowTexelSize(cascadeIndex))), 1, 16);
+	float jitter = Random::InterleavedGradientNoise(pixel, SharedData::FrameCount);
+
+	float visibility = 0;
+	for (uint i = 0; i < sampleCount; i++) {
+		float t = (i + jitter) / sampleCount;
+		visibility += SunVisibility(lerp(positionStart.xyz, positionEnd, t), NdcDepth(lerp(viewDepthStart, viewDepthEnd, t)));
+	}
+
+	return visibility / sampleCount * thickness / asfloat(MinSliceThickness);
+}
+
+[numthreads(32, 32, 1)] void main(uint3 dispatchID : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex) {
 	const float3 StepCoefficients[] = {
 		{ 0, 0, 0 },
 		{ 0, 0, 0.001 },
@@ -125,17 +158,20 @@ float InteriorSunCoverage(float3 cellCenter)
 	float shadowMapDepth = positionCSShifted.z;
 
 	float shadowContribution;
-	[branch] if (SharedData::InInterior && SharedData::HasDirectionalShadows)
-	{
-		shadowContribution = InteriorSunCoverage(normalizedCoordinates);
-		[branch] if (shadowContribution == 0.0)
-		{
-			DensityRW[dispatchID.xyz] = 0.0;
-			return;
+	if (SharedData::InInterior) {
+		if (groupIndex == 0) {
+			MinSliceThickness = 0x7F7FFFFFu;
 		}
-	}
-	else
-	{
+		GroupMemoryBarrierWithGroupSync();
+		if (groupIndex + 2u < (uint)TextureDimensions.z) {
+			float sliceThickness = SliceViewDepth((groupIndex + 2) * rcp(TextureDimensions.z)) - SliceViewDepth((groupIndex + 1) * rcp(TextureDimensions.z));
+			if (sliceThickness > 0) {
+				InterlockedMin(MinSliceThickness, asuint(sliceThickness));
+			}
+		}
+		GroupMemoryBarrierWithGroupSync();
+		shadowContribution = InteriorSliceVisibility(positionWS.xyz, depthUv, depth, dispatchID.xy);
+	} else {
 		shadowContribution = SunVisibility(positionWS.xyz, shadowMapDepth);
 	}
 
