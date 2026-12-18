@@ -260,6 +260,8 @@ public:
 
 	void DrawVolumetricRays();
 
+	void DrawBeforeUpscaling();
+
 	/** @brief Draws the ENB [RAYS] screen-space shafts from the sun, or from a moon at night, additively onto the main target. */
 	void DrawSunRays();
 

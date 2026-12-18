@@ -50,6 +50,8 @@ public:
 		@return true only if a_output was written; false means the caller must fall back to the stock pass. */
 	bool ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE::BSGraphics::RenderTargetData& a_output);
 
+	void ExecutePrePassBeforeUpscaling();
+
 	// Lifecycle
 	void Initialize();
 
@@ -95,6 +97,7 @@ public:
 	// Color correction compute shader resources
 	winrt::com_ptr<ID3D11ComputeShader> colorCorrectionComputeShader;
 	winrt::com_ptr<ID3D11ComputeShader> colorCorrectionCopyComputeShader;
+	winrt::com_ptr<ID3D11ComputeShader> colorCorrectionInverseComputeShader;
 	winrt::com_ptr<ID3D11Buffer> colorCorrectionConstantBuffer;
 
 	static std::string LoadShaderFile(const char* path);
@@ -181,7 +184,7 @@ public:
 
 	// Color correction using compute shader
 	/** @brief Corrects textureUAV in place, or reads a_source and writes the corrected copy into textureUAV in one pass. */
-	bool ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV, ID3D11ShaderResourceView* a_source = nullptr);
+	bool ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV, ID3D11ShaderResourceView* a_source = nullptr, bool a_inverse = false);
 
 	void ReloadShaders();
 
@@ -190,6 +193,8 @@ public:
 	std::vector<std::string> GetAllErrors() const;
 
 private:
+	uint32_t prePassBeforeUpscalingFrame = UINT32_MAX;
+
 	/** @brief Logs the resolved preset location, or why no preset is in use. */
 	void LogPresetStatus() const;
 

@@ -1134,6 +1134,14 @@ bool Effects11::WantsTonemapOwnership()
 	return enableEffect && !SettingManager::GetSingleton().GetValue<bool>("UseOriginalPostProcessing", "EFFECT");
 }
 
+void Effects11::DrawBeforeUpscaling()
+{
+	if (!loaded || !enableEffect || globals::state->GetTonemapOwner() != State::TonemapOwner::kEffects11)
+		return;
+
+	EffectManager::GetSingleton().ExecutePrePassBeforeUpscaling();
+}
+
 bool Effects11::RenderTonemap(RE::RENDER_TARGET a_input, RE::RENDER_TARGET a_output)
 {
 	auto& effectManager = EffectManager::GetSingleton();

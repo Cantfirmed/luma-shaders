@@ -502,6 +502,8 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	D3D11FullStateBackup stateBackup;
 	stateBackup.Save(context);
 
+	const bool prePassBeforeUpscaling = prePassBeforeUpscalingFrame == globals::state->frameCount;
+
 	// Effects sample kMAIN as TextureOriginal, so mirror any other input into it
 	auto& textureOriginal = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	const bool sameTexture = a_input.texture && a_input.texture == textureOriginal.texture;
@@ -545,7 +547,8 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 
 	auto& textureManager = TextureManager::GetSingleton();
 
-	ExecuteEffect(enbEffectPrePass, ids.usePrepass);
+	if (!prePassBeforeUpscaling)
+		ExecuteEffect(enbEffectPrePass, ids.usePrepass);
 	ExecuteEffect(enbDepthOfField, ids.useDepthOfField);
 
 	const bool adaptationWillRun = WillEffectRun(enbAdaptation, ids.useAdaptation);
@@ -577,6 +580,46 @@ bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE
 	stateBackup.Release();
 
 	return wroteOutput;
+}
+
+void EffectManager::ExecutePrePassBeforeUpscaling()
+{
+	if (!initialized || !IsPresetLoaded() || !WillEffectRun(enbEffectPrePass, ids.usePrepass))
+		return;
+
+	if (!rasterizerState || !blendState || !quadVertexBuffer || !inputLayout || !copyVertexShader)
+		return;
+
+	const auto renderSize = Util::ConvertToDynamic(float2{ static_cast<float>(globals::game::graphicsState->screenWidth), static_cast<float>(globals::game::graphicsState->screenHeight) });
+	const auto renderWidth = static_cast<uint32_t>(renderSize.x);
+	const auto renderHeight = static_cast<uint32_t>(renderSize.y);
+
+	auto context = globals::d3d::context;
+	D3D11FullStateBackup stateBackup;
+	stateBackup.Save(context);
+
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	context->RSSetState(rasterizerState.get());
+	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+	context->OMSetDepthStencilState(nullptr, 0);
+
+	UINT stride = sizeof(float) * 5;
+	UINT offset = 0;
+	ID3D11Buffer* vertexBuffers[] = { quadVertexBuffer.get() };
+	context->IASetVertexBuffers(0, 1, vertexBuffers, &stride, &offset);
+	context->IASetInputLayout(inputLayout.get());
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+	globals::profiler->BeginPass("Effects11::PrePass Before Upscaling");
+	if (enbEffectPrePass.BeginRenderResolution(renderWidth, renderHeight)) {
+		ExecuteEffect(enbEffectPrePass, ids.usePrepass);
+		enbEffectPrePass.FinishRenderResolution();
+		prePassBeforeUpscalingFrame = globals::state->frameCount;
+	}
+	globals::profiler->EndPass();
+
+	stateBackup.Restore(context);
+	stateBackup.Release();
 }
 
 std::string EffectManager::LoadShaderFile(const char* path)
@@ -787,6 +830,15 @@ void EffectManager::CreateColorCorrectionShader()
 		Util::SetResourceName(colorCorrectionCopyComputeShader.get(), "EffectManager::ColorCorrectionCopyCS");
 	else
 		logger::warn("[EFFECTS11] Failed to create the copying color correction compute shader; the input is copied before color correction");
+
+	static constexpr D3D_SHADER_MACRO inverseDefines[] = { { "INVERSE", "1" }, { nullptr, nullptr } };
+	winrt::com_ptr<ID3DBlob> inverseBlob;
+	winrt::com_ptr<ID3DBlob> inverseErrorBlob;
+	const bool inverseCompiled = SUCCEEDED(D3DCompile(computeShaderSource.data(), computeShaderSource.size(), "ColorCorrectionCS.hlsl", inverseDefines, nullptr, "main", "cs_5_0", 0, 0, inverseBlob.put(), inverseErrorBlob.put()));
+	if (inverseCompiled && SUCCEEDED(globals::d3d::device->CreateComputeShader(inverseBlob->GetBufferPointer(), inverseBlob->GetBufferSize(), nullptr, colorCorrectionInverseComputeShader.put())))
+		Util::SetResourceName(colorCorrectionInverseComputeShader.get(), "EffectManager::ColorCorrectionInverseCS");
+	else
+		logger::warn("[EFFECTS11] Failed to create the inverse color correction compute shader; enbeffectprepass.fx is skipped before upscaling");
 
 	// Create constant buffer
 	D3D11_BUFFER_DESC cbDesc = {};
@@ -1252,9 +1304,9 @@ void EffectManager::CopyToMain(TextureManager::Texture& a_result)
 	CopyToTarget(a_result.texture.get(), a_result.srv.get(), REX::W32::AsReal(textureMain.texture), REX::W32::AsReal(textureMain.RTV));
 }
 
-bool EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV, ID3D11ShaderResourceView* a_source)
+bool EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV, ID3D11ShaderResourceView* a_source, bool a_inverse)
 {
-	auto* computeShader = a_source ? colorCorrectionCopyComputeShader.get() : colorCorrectionComputeShader.get();
+	auto* computeShader = a_inverse ? colorCorrectionInverseComputeShader.get() : a_source ? colorCorrectionCopyComputeShader.get() : colorCorrectionComputeShader.get();
 	if (!textureUAV || !computeShader || !colorCorrectionConstantBuffer) {
 		if (!a_source)
 			logger::warn("[EFFECTS11] Invalid parameters or shaders not initialized for color correction");
@@ -1354,6 +1406,7 @@ void EffectManager::ReloadShaders()
 	ditherConstantBuffer = nullptr;
 	colorCorrectionComputeShader = nullptr;
 	colorCorrectionCopyComputeShader = nullptr;
+	colorCorrectionInverseComputeShader = nullptr;
 	colorCorrectionConstantBuffer = nullptr;
 	CreateCopyShaders();
 	CreateColorCorrectionShader();
