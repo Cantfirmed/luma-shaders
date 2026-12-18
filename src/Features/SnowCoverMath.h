@@ -7,6 +7,8 @@ namespace SnowCoverMath
 {
 	constexpr float MonthsPerYear = 12.0f;
 	constexpr float MaxWeatherAccumulation = 2.0f;
+	// precipitation density times fall speed that builds snow at the base rate, vanilla snowfall is 90 to 600
+	constexpr float SnowfallDensityScale = 500.0f;
 
 	// light snow and thin ice the month either side of the two peak winter months
 	constexpr float LightWinter = 0.5f;
@@ -49,11 +51,11 @@ namespace SnowCoverMath
 		return phase < 4.0f;
 	}
 
-	/** @brief Advances weather snow by elapsed game hours, with rain melting twice as quickly. */
-	inline float Accumulate(float snow, float hours, bool snowing, bool raining, float snowSpeed, float meltSpeed)
+	/** @brief Advances the weather snow depth by elapsed game hours: 1 is full cover and the depth above it melts before the cover thins. Denser snowfall builds it faster, rain melts it twice as quickly. */
+	inline float Accumulate(float snow, float hours, bool snowing, bool raining, float snowSpeed, float meltSpeed, float density)
 	{
 		if (snowing) {
-			snow += hours * snowSpeed;
+			snow += hours * snowSpeed * std::max(density, SnowfallDensityScale) / SnowfallDensityScale;
 		} else if (raining) {
 			snow -= 2.0f * hours * meltSpeed;
 		} else if (snow > 0.0f) {

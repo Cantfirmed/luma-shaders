@@ -176,7 +176,10 @@ void SnowCover::UpdateFrame()
 		const float hours = calendar->GetHoursPassed();
 		const float elapsed = lastGameHours >= 0.0f ? std::max(0.0f, hours - lastGameHours) : 0.0f;
 		lastGameHours = hours;
-		timeSnowing = SnowCoverMath::Accumulate(timeSnowing, elapsed, snowing, raining, snowingSpeed, meltingSpeed);
+		// indoors the snow outside holds until the player is back out, as the ice does
+		if (!Util::IsInterior()) {
+			timeSnowing = SnowCoverMath::Accumulate(timeSnowing, elapsed, snowing, raining, snowingSpeed, meltingSpeed, snowingDensity);
+		}
 		perFrame.Month = Util::GetFractionalGameMonth(*calendar);
 	}
 	perFrame.SeasonalAltitude = SnowCoverMath::SeasonalAltitude(perFrame.Month, MaxSummerMonth, MaxWinterMonth, SummerHeightOffset, WinterHeightOffset);
@@ -314,13 +317,14 @@ void SnowCover::Reset()
 void SnowCover::GameReset()
 {
 	lastWorldspace.clear();
+	timeSnowing = 0.0f;
 	ResetRuntimeState();
 }
 
+// the weather snow depth is kept, so switching Winter Cover off and on holds the snow that has fallen
 void SnowCover::ResetRuntimeState()
 {
 	lastGameHours = -1.0f;
-	timeSnowing = 0.0f;
 	perFrame = {};
 	frame = {};
 	trackedFires.clear();
@@ -1166,7 +1170,7 @@ float SnowCover::SnowAmountAt(const RE::NiPoint3& a_position) const
 	}
 	const float map = snowMap.Sample(a_position.x * wsettings.mapScale.x + wsettings.mapOffset.x, a_position.y * wsettings.mapScale.y + wsettings.mapOffset.y);
 	const float environment = (a_position.z - settings.SnowHeightOffset + (map - 0.5f) * wsettings.mapZscale + perFrame.SeasonalAltitude) / wsettings.BlendSmoothness;
-	const float weather = timeSnowing * timeSnowing * timeSnowing * std::max(500.0f, snowingDensity) / 500.0f;
+	const float weather = timeSnowing;
 	return std::clamp(std::max(environment, weather), 0.0f, 1.0f);
 }
 

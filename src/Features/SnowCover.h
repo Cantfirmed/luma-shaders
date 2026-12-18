@@ -75,6 +75,8 @@ public:
 	std::optional<float> SeasonalSnowMaximum(float a_minX, float a_minY, float a_maxX, float a_maxY, float a_z) const;
 	/** @brief The peak winter month or the one before it. */
 	bool IsPeakWinter() const;
+	/** @brief Whether the Winter Cover master switch is on. */
+	bool IsActive() const { return active.load(std::memory_order_relaxed); }
 	/** @brief Snow line lakes freeze by: the winter line through the ice season, the summer line the rest of the year. */
 	float IceAltitude() const;
 	/** @brief Seasonal snow from 0 to 1 at a world position on the ice snow line, or nothing when Snow Cover is off for this worldspace. */
@@ -286,6 +288,8 @@ public:
 	void ClearShaderCache() override { ice.ClearShaderCache(); }
 
 	void DrawSettings() override;
+	bool HasDebugSection() const override { return true; }
+	void DrawDebugSection() override;
 
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;

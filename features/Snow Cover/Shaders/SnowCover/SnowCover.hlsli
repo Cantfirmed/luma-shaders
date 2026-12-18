@@ -15,7 +15,6 @@ namespace SnowCover
 
 	static const uint MaxFireMeltSources = 8;
 	static const uint WorldMaterialFlags = Permutation::ExtraFlags::InWorld | Permutation::ExtraFlags::InReflection;
-	static const float WeatherDensityScale = 500.0;
 	static const float WeatherFadeWobble = 1000.0;
 	static const float WeatherNoiseScale = 0.001;
 	static const float FoliageTransitionWidth = 5000.0;
@@ -122,12 +121,17 @@ namespace SnowCover
 		color = Color::HSVtoRGB(hsv);
 	}
 
+	float GetFoliageCoverage(float3 worldNormal, float3 p, float viewDist, float distMult, float env_mult)
+	{
+		float weatherMult = GetWeatherRange(p, viewDist) * SharedData::snowCoverSettings.TimeSnowing;
+		float mult = SharedData::snowCoverSettings.MainTint.a * saturate(env_mult);
+		return distMult * saturate(mult + weatherMult) * smoothstep(SharedData::snowCoverSettings.minAngle, SharedData::snowCoverSettings.maxAngle, worldNormal.z);
+	}
+
 	float GetFoliageSnowBase(float3 worldNormal, float3 p, float viewDist, float distMult, out float env_mult)
 	{
 		env_mult = GetEnvironmentalMultiplier(p);
-		float weatherMult = GetWeatherRange(p, viewDist) * SharedData::snowCoverSettings.TimeSnowing * max(WeatherDensityScale, SharedData::snowCoverSettings.SnowingDensity) / WeatherDensityScale;
-		float mult = SharedData::snowCoverSettings.MainTint.a * saturate(env_mult);
-		return distMult * saturate(mult + weatherMult) * smoothstep(SharedData::snowCoverSettings.minAngle, SharedData::snowCoverSettings.maxAngle, worldNormal.z);
+		return GetFoliageCoverage(worldNormal, p, viewDist, distMult, env_mult);
 	}
 
 	bool AffectsFoliageTint()
@@ -226,11 +230,13 @@ namespace SnowCover
 		}
 	}
 
-	float GetGrassSnow(float3 normal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, bool complex, Texture2D<float4> diffuseTexture, out float3 snowNormal, out float3 snowPosition, out float snowEnvironment)
+	float GetGrassSnow(float3 normal, float3 vertexNormal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, bool complex, Texture2D<float4> diffuseTexture, out float3 snowNormal, out float3 snowPosition, out float snowEnvironment)
 	{
 		snowPosition = relativeWorldPos + FrameBuffer::CameraPosAdjust.xyz;
-		snowNormal = float3(uv, normal.z * (1 - FoliageNormalBias) + FoliageNormalBias);
-		float snowCoverage = GetFoliageSnowBase(snowNormal, snowPosition, length(viewPosition), 1.0, snowEnvironment);
+		snowEnvironment = GetEnvironmentalMultiplier(snowPosition);
+		// blade normal maps alias into speckle under partial cover, so snow follows the blade until the seasonal snow line saturates it
+		snowNormal = float3(uv, lerp(vertexNormal.z, normal.z, saturate(snowEnvironment)) * (1 - FoliageNormalBias) + FoliageNormalBias);
+		float snowCoverage = GetFoliageCoverage(snowNormal, snowPosition, length(viewPosition), 1.0, snowEnvironment);
 		float snowOcclusion = smoothstep(0, SkyVisibilityThreshold, skyVisibility) * GrassBaseVisibility;
 		[branch] if (snowCoverage > 0 && SharedData::snowCoverSettings.EnableExpensiveFoliage)
 		{
@@ -250,22 +256,22 @@ namespace SnowCover
 		return snowCoverage * snowOcclusion;
 	}
 
-	void ApplyGrassSnow(inout float3 color, float3 normal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, bool complex, Texture2D<float4> diffuseTexture)
+	void ApplyGrassSnow(inout float3 color, float3 normal, float3 vertexNormal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, bool complex, Texture2D<float4> diffuseTexture)
 	{
 		float3 snowNormal;
 		float3 snowPosition;
 		float snowEnvironment;
-		float snowMult = GetGrassSnow(normal, relativeWorldPos, uv, viewPosition, skyVisibility, complex, diffuseTexture, snowNormal, snowPosition, snowEnvironment);
+		float snowMult = GetGrassSnow(normal, vertexNormal, relativeWorldPos, uv, viewPosition, skyVisibility, complex, diffuseTexture, snowNormal, snowPosition, snowEnvironment);
 		ApplySnowFoliageBase(color, snowNormal, snowPosition, snowEnvironment, snowMult);
 	}
 
 #		if defined(TRUE_PBR)
-	void ApplyGrassSnowPBR(inout MaterialProperties material, float3 normal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, Texture2D<float4> diffuseTexture)
+	void ApplyGrassSnowPBR(inout MaterialProperties material, float3 normal, float3 vertexNormal, float3 relativeWorldPos, float2 uv, float3 viewPosition, float skyVisibility, Texture2D<float4> diffuseTexture)
 	{
 		float3 snowNormal;
 		float3 snowPosition;
 		float snowEnvironment;
-		float snowMult = GetGrassSnow(normal, relativeWorldPos, uv, viewPosition, skyVisibility, false, diffuseTexture, snowNormal, snowPosition, snowEnvironment);
+		float snowMult = GetGrassSnow(normal, vertexNormal, relativeWorldPos, uv, viewPosition, skyVisibility, false, diffuseTexture, snowNormal, snowPosition, snowEnvironment);
 		ApplySnowFoliagePBR(material, snowNormal, snowPosition, snowEnvironment, snowMult);
 	}
 #		endif
@@ -279,7 +285,7 @@ namespace SnowCover
 		uvDdy = ddy(snowUV);
 		uv = frac(snowUV);
 		waterDist = smoothstep(-WaterFadeDepth, WaterFadeHeight, -waterDist - disp);
-		float weatherMult = GetWeatherRange(p, viewDist) * (SharedData::snowCoverSettings.TimeSnowing * SharedData::snowCoverSettings.TimeSnowing * SharedData::snowCoverSettings.TimeSnowing) * max(WeatherDensityScale, SharedData::snowCoverSettings.SnowingDensity) / WeatherDensityScale;
+		float weatherMult = GetWeatherRange(p, viewDist) * SharedData::snowCoverSettings.TimeSnowing;
 		weatherMult = clamp((weatherMult)*max(SharedData::snowCoverSettings.minAngle, worldNormal.z), -1, 1);
 		float env_mult = saturate(max((environment + lift / SharedData::snowCoverSettings.BlendSmoothness + disp * DisplacementInfluence), weatherMult)) - waterDist;
 		float distMult = 1;

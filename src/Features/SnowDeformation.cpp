@@ -2519,7 +2519,7 @@ float SnowDeformation::SnowCoverUpperBound(const Stamp& a_stamp, float a_reach) 
 
 	const float environment = (a_stamp.landZ - snowCover.settings.SnowHeightOffset + (map - 0.5f) * world.mapZscale + snowCover.perFrame.SeasonalAltitude) / std::max(world.BlendSmoothness, 1.0f);
 	const float timeSnowing = snowCover.perFrame.TimeSnowing;
-	const float weather = std::clamp(timeSnowing * timeSnowing * timeSnowing * std::max(500.0f, snowCover.perFrame.SnowingDensity) / 500.0f * std::max(world.MinAngle, a_stamp.normalZ), -1.0f, 1.0f);
+	const float weather = std::clamp(timeSnowing * std::max(world.MinAngle, a_stamp.normalZ), -1.0f, 1.0f);
 	const float slope = std::clamp((a_stamp.normalZ - world.MinAngle) / std::max(world.MaxAngle - world.MinAngle, 1e-4f), 0.0f, 1.0f);
 	return std::clamp(std::max(environment, weather), 0.0f, 1.0f) * slope * slope * (3.0f - 2.0f * slope);
 }
