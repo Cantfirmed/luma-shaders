@@ -25,6 +25,7 @@
 #include "Features/LODBlending.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
+#include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
@@ -127,6 +128,7 @@ namespace globals
 		PostProcessing postProcessing{};
 		ProceduralNightSky proceduralNightSky{};
 		BirdFlocks birdFlocks{};
+		ParticleSim particleSim{};
 		FurShells furShells{};
 
 		namespace llf

@@ -52,6 +52,7 @@ struct ScreenshotFeature;
 struct Skin;
 struct SceneManager;
 struct BirdFlocks;
+struct ParticleSim;
 struct ProceduralNightSky;
 struct FurShells;
 
@@ -162,6 +163,7 @@ namespace globals
 		extern PostProcessing postProcessing;
 		extern ProceduralNightSky proceduralNightSky;
 		extern BirdFlocks birdFlocks;
+		extern ParticleSim particleSim;
 		extern FurShells furShells;
 
 	}

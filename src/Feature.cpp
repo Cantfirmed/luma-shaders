@@ -25,6 +25,7 @@
 #include "Features/LODBlending.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LinearLighting.h"
+#include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/PhysicalSky.h"
 #include "Features/PostProcessing.h"
@@ -299,7 +300,7 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::skin,
 		&globals::features::postProcessing,
 		&globals::features::proceduralNightSky,
-		&globals::features::birdFlocks,
+		&globals::features::particleSim,
 		&globals::features::furShells
 	};
 
@@ -349,6 +350,15 @@ Feature* Feature::FindFeatureByShortName(const std::string& shortName)
 
 	const auto it = featuresByShortName.find(shortName);
 	return it != featuresByShortName.end() && it->second->loaded ? it->second : nullptr;
+}
+
+Feature* Feature::FindAnyFeatureByShortName(const std::string& shortName)
+{
+	for (auto* feature : GetFeatureList()) {
+		if (feature && feature->GetShortName() == shortName)
+			return feature;
+	}
+	return nullptr;
 }
 
 std::vector<std::string> Feature::GetLoadedFeatureNames()
