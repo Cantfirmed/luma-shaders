@@ -703,7 +703,7 @@ void PostProcessing::DrawBeforeUpscaling()
 	auto renderer = globals::game::renderer;
 	auto state = globals::state;
 
-	bool inMainLoadingMenu = state->IsMainOrLoadingMenuOpen();
+	bool inMainLoadingMenu = state->IsMainLoadingOrFlatMapOpen();
 	auto gameTexMain = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	PostProcessFeature::TextureInfo lastTexColor = { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) };
 	bool processing = false;
@@ -742,7 +742,7 @@ void PostProcessing::DrawBeforeUpscaling()
 std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_input)
 {
 	if (globals::features::linearLighting.IsLinearLightingActive() &&
-		(globals::state->permutationData.RenderToUI || globals::state->IsMainOrLoadingMenuOpen()))
+		(globals::state->permutationData.RenderToUI || globals::state->IsMainLoadingOrFlatMapOpen()))
 		return std::nullopt;
 	auto& ll = globals::features::linearLighting;
 	const bool linear = ll.IsLinearLightingActive();
@@ -759,7 +759,7 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 	globals::d3d::context->OMSetRenderTargets(0, nullptr, nullptr);
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 
-	bool inMainLoadingMenu = globals::state->IsMainOrLoadingMenuOpen();
+	bool inMainLoadingMenu = globals::state->IsMainLoadingOrFlatMapOpen();
 
 	auto& gameTexMainRT = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	auto& gameTexMainCopyRT = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN_COPY];
@@ -883,7 +883,7 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 bool PostProcessing::WantsTonemapOwnership() const
 {
 	if (globals::features::linearLighting.IsLinearLightingActive())
-		return !globals::state->IsMainOrLoadingMenuOpen();
+		return !globals::state->IsMainLoadingOrFlatMapOpen();
 	return !bypass;
 }
 
@@ -904,7 +904,7 @@ bool PostProcessing::WantsAutoHDR() const
 void PostProcessing::UpdateVanillaEffects(bool active)
 {
 	const bool runnable = active && loaded && !bypass && globals::shaderCache->IsEnabled();
-	const bool inMainLoadingMenu = globals::state->IsMainOrLoadingMenuOpen();
+	const bool inMainLoadingMenu = globals::state->IsMainLoadingOrFlatMapOpen();
 	const bool linear = globals::features::linearLighting.IsLinearLightingActive();
 	const auto replaces = [&](FeaturePipelineIndex idx) {
 		const auto& feature = pipeline[static_cast<size_t>(idx)];
@@ -959,7 +959,7 @@ void PostProcessing::Prepass()
 		const float aspect = graphicsState && graphicsState->screenHeight > 0 ?
 		                         (float)graphicsState->screenWidth / (float)graphicsState->screenHeight :
 		                         16.0f / 9.0f;
-		const bool runnable = IsPipelineRunning() && !globals::state->IsMainOrLoadingMenuOpen();
+		const bool runnable = IsPipelineRunning() && !globals::state->IsMainLoadingOrFlatMapOpen();
 		cinematicCamera.Update(runnable, aspect);
 	}
 

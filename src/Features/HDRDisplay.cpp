@@ -1652,7 +1652,7 @@ float4 HDRDisplay::GetSharedDataHDR() const
 		return { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	auto* state = globals::state;
-	const bool isMainOrLoading = state->IsMainOrLoadingMenuOpen();
+	const bool isMainOrLoading = state->IsMainLoadingOrFlatMapOpen();
 	const bool inMenuOrPause = state->IsPausedOrMenuOpen(globals::game::ui);
 
 	float menuSceneEncoding = kHdrMenuSceneGameplay;
