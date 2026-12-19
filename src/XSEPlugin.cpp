@@ -209,7 +209,11 @@ bool Load()
 		L"Data/SKSE/Plugins/NMN_DeformableTerrain.dll",
 		L"Data/SKSE/Plugins/NativeMeshLightFlickerFix.dll",
 		L"Data/SKSE/Plugins/DripSim.dll",
-		L"Data/SKSE/Plugins/DripSimRain.dll"
+		L"Data/SKSE/Plugins/DripSimRain.dll",
+		L"Data/SKSE/Plugins/FasterLighting.dll",
+		L"Data/SKSE/Plugins/FasterShadows.dll",
+		L"Data/SKSE/Plugins/FasterTextures.dll",
+		L"Data/SKSE/Plugins/FasterArchives.dll"
 	};
 
 	for (const auto dll : incompatibleDLLs) {
