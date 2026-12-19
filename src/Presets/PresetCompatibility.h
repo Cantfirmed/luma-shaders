@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Feature.h"
+#include "Presets/CommunityShadersCompat.h"
 
 /// Shared Community Shaders / feature compatibility checks for unified packs and Scene Manager exports.
 namespace PresetCompatibility
@@ -37,6 +38,8 @@ namespace PresetCompatibility
 	/// Feature short names from the pack that are not loaded in this session.
 	std::vector<std::string> MissingRequiredFeatures(const std::vector<std::string>& requiredFeatures);
 
+	std::vector<std::string> UnavailableRequiredFeatures(const std::vector<std::string>& requiredFeatures);
+
 	/// Plugin file names (.esp/.esm/.esl) from the pack that are not in the active load order.
 	std::vector<std::string> MissingRequiredPlugins(const std::vector<std::string>& requiredPlugins);
 
@@ -50,6 +53,10 @@ namespace PresetCompatibility
 		std::string versionMessageCompact;
 		std::vector<std::string> missingFeatures;
 		std::string featuresMessage;
+		std::vector<std::string> unavailableFeatures;
+		std::string unavailableMessage;
+		std::string hostMessage;
+		std::string hostMessageCompact;
 		std::vector<std::string> missingPlugins;
 		std::string pluginsMessage;
 
@@ -57,8 +64,7 @@ namespace PresetCompatibility
 		bool HasIssues() const { return versionGap != VersionGap::None || !missingFeatures.empty(); }
 	};
 
-	Warning Evaluate(std::string_view requiredCsVersion, const std::vector<std::string>& requiredFeatures,
-		const std::vector<std::string>& requiredPlugins);
+	Warning Evaluate(std::string_view requiredCsVersion, const std::vector<std::string>& requiredFeatures, const std::vector<std::string>& requiredPlugins, CommunityShadersCompat::Host host = CommunityShadersCompat::Host::LumaShaders);
 
 	/** @brief Draws compact coloured warning lines; returns whether anything was drawn. */
 	bool DrawWarnings(const Warning& warning, bool compact);

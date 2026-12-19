@@ -48,7 +48,7 @@ struct PackManifest
 	 */
 	static PackManifest Read(const nlohmann::json& manifest, std::string_view fallbackName);
 
-	/** @brief Writes version, author, description, tags, csVersion and the requirements, erasing empty ones.
+	/** @brief Writes version, author, description, tags, csVersion and the requirements, erasing empty ones, and the Luma Shaders host.
 	 *  Name, nexusUrl and artwork are left to the caller, which decides how they merge with what the file holds. */
 	void WriteDetails(nlohmann::json& manifest) const;
 };

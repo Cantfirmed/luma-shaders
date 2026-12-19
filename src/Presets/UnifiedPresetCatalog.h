@@ -57,6 +57,7 @@ public:
 		std::string id;
 		/// csVersion, requiredFeatures and requiredPlugins checked against this session, refreshed by each Discover.
 		PresetCompatibility::Warning compat;
+		CommunityShadersCompat::PackScan compatScan;
 
 		bool hasEffects11 = false;
 		bool hasCSPresets = false;

@@ -116,7 +116,7 @@ namespace
 			return;
 		}
 		std::string message;
-		for (const auto* line : { &pack.compat.versionMessage, &pack.compat.featuresMessage }) {
+		for (const auto* line : { &pack.compat.versionMessage, &pack.compat.featuresMessage, &pack.compat.unavailableMessage }) {
 			if (!line->empty())
 				message += *line + "\n";
 		}
@@ -586,9 +586,7 @@ void PresetsPageRenderer::RenderList(float width)
 		const bool selected = selectedPackId == pack.id;
 		const bool isActive = catalog.IsScenePackEnabled(pack.id) || catalog.IsBaselineEnabled(pack.id);
 		const auto& compat = pack.compat;
-		const int warnLines = (compat.versionGap != PresetCompatibility::VersionGap::None ? 1 : 0) +
-		                      (!compat.featuresMessage.empty() ? 1 : 0) +
-		                      (!compat.pluginsMessage.empty() ? 1 : 0);
+		const int warnLines = (compat.versionGap != PresetCompatibility::VersionGap::None ? 1 : 0) + (!compat.hostMessageCompact.empty() ? 1 : 0) + (!compat.featuresMessage.empty() ? 1 : 0) + (!compat.unavailableMessage.empty() ? 1 : 0) + (!compat.pluginsMessage.empty() ? 1 : 0);
 		const float textLines = 2.0f + static_cast<float>(warnLines);
 		const float textBlockH = ImGui::GetTextLineHeightWithSpacing() * textLines;
 		const float rowHeight = std::max(logoSize, textBlockH) + rowPad * 2.0f;

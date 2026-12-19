@@ -1,12 +1,47 @@
 #include "SceneSettingsOverwrites.h"
 
 #include "Feature.h"
+#include "Presets/CommunityShadersCompat.h"
 #include "Utils/FileSystem.h"
+#include "Utils/SettingsCatalog.h"
 
 #include <algorithm>
 #include <filesystem>
 
 using namespace SceneSettingsInternal;
+
+namespace
+{
+	json TranslateSettingKeys(std::string_view feature, const json& entries)
+	{
+		json result = json::object();
+		for (const auto& [key, value] : entries.items()) {
+			const auto target = CommunityShadersCompat::TranslateSettingKey(feature, key);
+			if (target && !result.contains(std::string(*target)))
+				result[std::string(*target)] = value;
+		}
+		return result;
+	}
+
+	json TranslateSceneLayer(const json& data, std::string_view feature, std::string_view target)
+	{
+		json values = data;
+		Util::Settings::EraseMetadataKeys(values);
+		json translated = CommunityShadersCompat::TranslateFeature(feature, values);
+		translated[kFeatureKey] = std::string(target);
+		const auto metadata = data.find(kMetadataKey);
+		if (metadata == data.end() || !metadata->is_object())
+			return translated;
+		json translatedMetadata = *metadata;
+		for (const auto* key : { kMetadataEntryTransitionsKey, kMetadataEntryDeletionsKey }) {
+			const auto found = metadata->find(key);
+			if (found != metadata->end() && found->is_object())
+				translatedMetadata[key] = TranslateSettingKeys(feature, *found);
+		}
+		translated[kMetadataKey] = std::move(translatedMetadata);
+		return translated;
+	}
+}
 
 namespace SceneSettingsOverwrites
 {
@@ -208,6 +243,9 @@ namespace SceneSettingsOverwrites
 		}
 
 		if (!Feature::FindFeatureByShortName(featureShortName)) {
+			const auto target = CommunityShadersCompat::GetTranslationTarget(featureShortName);
+			if (target && Feature::FindFeatureByShortName(std::string(*target)))
+				return ParseOverwriteFileEntries(TranslateSceneLayer(data, featureShortName, *target), filePath, allowedType, requireNumeric, outEntries, featureSettingsCache, timeOfDayEnabled);
 			logger::warn("[SceneSettings] Overwrite '{}' targets feature '{}', which is not loaded - skipping",
 				Util::PathHelpers::ToUtf8(filePath), featureShortName);
 			return false;

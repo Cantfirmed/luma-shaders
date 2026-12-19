@@ -37,6 +37,8 @@ public:
 
 		// Keys the feature does not serialize; dropped from values when the file is applied
 		std::vector<std::string> unknownKeys;
+
+		std::string translatedFrom;
 	};
 
 	static constexpr std::string_view kFailedToLoad = "failed to load";
@@ -144,6 +146,8 @@ public:
 	 */
 	bool IsValidDocument(const json& document, const std::filesystem::path& filePath);
 
+	static void SyncCommunityShadersCounterpart(const std::filesystem::path& baselineFile);
+
 private:
 	BaselineManager() = default;
 	~BaselineManager() = default;
@@ -165,6 +169,8 @@ private:
 	 * @return Number of files processed, counted against the per-scan safety limit
 	 */
 	size_t DiscoverDirectory(const std::filesystem::path& directory, const std::string& packId);
+
+	void ApplyCommunityShadersCompat(const std::string& packId, size_t first);
 
 	/**
 	 * @brief Validates Baseline file format and content

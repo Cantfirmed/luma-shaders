@@ -2,6 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureIssues.h"
+#include "Presets/CommunityShadersCompat.h"
 #include "Presets/UnifiedPresetCatalog.h"
 #include "Util.h"
 #include "Utils/FileSystem.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <format>
 #include <ranges>
+#include <unordered_set>
 #include <utility>
 
 using namespace SKSE;
@@ -77,9 +79,13 @@ size_t BaselineManager::DiscoverFiles()
 
 	// Each enabled pack in layering order: later files win merge conflicts.
 	for (const auto& packId : UnifiedPresetCatalog::GetSingleton().GetBaselinePackIds()) {
+		const size_t first = files.size();
 		for (const auto& packPath : Util::PathHelpers::GetUnifiedPackPaths(packId))
 			DiscoverDirectory(packPath / UnifiedPresetCatalog::kBaselineSubdir, packId);
+		ApplyCommunityShadersCompat(packId, first);
 	}
+	for (size_t index = 0; index < files.size(); ++index)
+		featureFileMap[files[index].featureName].push_back(index);
 
 	discovered = true;
 	logger::info("Discovered {} Baseline files", files.size());
@@ -150,7 +156,8 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 			// Pack files are per-feature only; this is what keeps Advanced/General/Menu keys (e.g. compiler threads) unshippable.
 			// Checked against the build rather than load state: discovery runs before features load at boot.
 			const auto featureName = ParseBaselineFeatureName(entry.path());
-			if (!Feature::IsFeatureKnown(featureName)) {
+			const auto translationTarget = CommunityShadersCompat::GetTranslationTarget(featureName);
+			if (!Feature::IsFeatureKnown(featureName) && !(translationTarget && Feature::IsFeatureKnown(std::string(*translationTarget)))) {
 				logger::warn("Baseline file {} targets '{}', which is not a feature in this build; skipping", Util::PathHelpers::ToUtf8(entry.path()), featureName);
 				ReportFailure(packId, featureName, "Feature is not part of this Community Shaders build", entry.path());
 				continue;
@@ -161,15 +168,18 @@ size_t BaselineManager::DiscoverDirectory(const std::filesystem::path& directory
 				if (baselineFile && !baselineFile->enabled) {
 					logger::info("Skipping Baseline file {}: its _metadata disables it", Util::PathHelpers::ToUtf8(entry.path()));
 				} else if (baselineFile) {
-					size_t index = files.size();
+					if (!Feature::IsFeatureKnown(featureName)) {
+						baselineFile->translatedFrom = featureName;
+						baselineFile->featureName = std::string(*translationTarget);
+						baselineFile->values = CommunityShadersCompat::TranslateFeature(featureName, baselineFile->values);
+					}
+					if (!baselineFile->translatedFrom.empty() && baselineFile->values.empty()) {
+						logger::info("Skipping Baseline file {}: none of its {} settings carry over to {}", Util::PathHelpers::ToUtf8(entry.path()), featureName, baselineFile->featureName);
+						continue;
+					}
 					files.push_back(std::move(*baselineFile));
-
-					// Map files by feature for quick lookup
-					const auto& file = files[index];
-					featureFileMap[file.featureName].push_back(index);
-
 					filesLoaded++;
-					logger::info("Loaded Baseline file: {} for {}", file.packId, file.featureName);
+					logger::info("Loaded Baseline file: {} for {}", packId, files.back().featureName);
 				} else {
 					ReportFailure(packId, featureName, "File could not be loaded or parsed", entry.path());
 				}
@@ -223,6 +233,53 @@ size_t BaselineManager::ApplyBaselines(const std::string& featureName, json& fea
 	return appliedCount;
 }
 
+void BaselineManager::ApplyCommunityShadersCompat(const std::string& packId, size_t first)
+{
+	std::unordered_set<std::string> ownFeatures;
+	for (size_t index = first; index < files.size(); ++index) {
+		if (files[index].translatedFrom.empty())
+			ownFeatures.insert(files[index].featureName);
+	}
+	for (size_t index = files.size(); index > first; --index) {
+		const auto& file = files[index - 1];
+		if (!file.translatedFrom.empty() && ownFeatures.contains(file.featureName))
+			files.erase(files.begin() + static_cast<std::ptrdiff_t>(index - 1));
+	}
+
+	const auto* pack = UnifiedPresetCatalog::GetSingleton().FindPack(packId);
+	if (!pack || pack->compatScan.host != CommunityShadersCompat::Host::CommunityShaders)
+		return;
+
+	for (size_t index = first; index < files.size(); ++index) {
+		auto& file = files[index];
+		if (!file.translatedFrom.empty())
+			continue;
+		const auto* parity = CommunityShadersCompat::GetParityValues(file.featureName);
+		if (!parity)
+			continue;
+		json values = *parity;
+		Util::Settings::MergeSettings(values, file.values);
+		file.values = std::move(values);
+	}
+
+	const auto packPaths = Util::PathHelpers::GetUnifiedPackPaths(packId);
+	if (packPaths.empty())
+		return;
+	for (const auto& feature : pack->compatScan.sceneLayerFeatures) {
+		const auto* parity = CommunityShadersCompat::GetParityValues(feature);
+		if (!parity || ownFeatures.contains(feature) || !Feature::IsFeatureKnown(feature))
+			continue;
+		BaselineFile file;
+		file.packId = packId;
+		file.featureName = feature;
+		file.filePath = Util::PathHelpers::ToUtf8(packPaths.front() / UnifiedPresetCatalog::kBaselineSubdir / Util::PathHelpers::FromUtf8(feature + ".json"));
+		file.description = "Community Shaders parity";
+		file.values = *parity;
+		files.push_back(std::move(file));
+		logger::info("Community Shaders pack {} sets {} in scene layers; applying its parity values", packId, feature);
+	}
+}
+
 std::vector<const BaselineManager::BaselineFile*> BaselineManager::GetFeatureFiles(const std::string& featureName) const
 {
 	std::vector<const BaselineFile*> result;
@@ -262,7 +319,7 @@ std::unique_ptr<BaselineManager::BaselineFile> BaselineManager::LoadFile(const s
 	auto baselineFile = std::make_unique<BaselineFile>();
 	baselineFile->packId = packId;
 	baselineFile->featureName = ParseBaselineFeatureName(filePath);
-	assert(Feature::IsFeatureKnown(baselineFile->featureName));
+	assert(Feature::IsFeatureKnown(baselineFile->featureName) || CommunityShadersCompat::GetTranslationTarget(baselineFile->featureName));
 	baselineFile->filePath = Util::PathHelpers::ToUtf8(filePath);
 
 	// ValidateFormat has checked the metadata fields' types and lengths.
@@ -524,7 +581,9 @@ void BaselineManager::PruneUnknownKeys(BaselineFile& file, const json& featureJs
 	if (!featureJson.is_object() || featureJson.empty())
 		return;
 	std::vector<std::string> pruned;
-	Util::Settings::PruneUnknownSettingKeys(file.values, featureJson, "", pruned);
+	// Baselines apply before features load.
+	const auto* feature = Feature::FindAnyFeatureByShortName(file.featureName);
+	Util::Settings::PruneUnknownSettingKeys(file.values, featureJson, "", pruned, feature ? feature->GetSettingMapEntrySchemas() : nullptr);
 	if (pruned.empty())
 		return;
 	std::string keys;
@@ -571,6 +630,26 @@ bool BaselineManager::IsValidDocument(const json& document, const std::filesyste
 {
 	const auto path = Util::PathHelpers::ToUtf8(filePath);
 	return ValidateFormat(document, path) && ValidateJsonDataTypes(document, "", path);
+}
+
+void BaselineManager::SyncCommunityShadersCounterpart(const std::filesystem::path& baselineFile)
+{
+	const auto featureName = ParseBaselineFeatureName(baselineFile);
+	const auto counterpart = CommunityShadersCompat::GetCommunityShadersCounterpart(featureName);
+	if (!counterpart)
+		return;
+	const auto destination = baselineFile.parent_path() / Util::PathHelpers::FromUtf8(std::format("{}.json", *counterpart));
+	const auto document = ReadBaselineDocument(baselineFile);
+	json translated = json::object();
+	if (document)
+		translated = CommunityShadersCompat::TranslateForCommunityShaders(featureName, *document);
+	std::error_code ec;
+	if (translated.empty()) {
+		std::filesystem::remove(destination, ec);
+		return;
+	}
+	if (!Util::FileHelpers::WriteJsonAtomically(destination, translated, kBaselineJsonIndent, "Community Shaders Baseline file"))
+		logger::warn("Could not write the Community Shaders counterpart {} of {}", Util::PathHelpers::ToUtf8(destination), Util::PathHelpers::ToUtf8(baselineFile));
 }
 
 std::filesystem::path BaselineManager::GetExportDestination(const std::string& packName, const std::string& featureName) const
