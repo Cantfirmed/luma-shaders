@@ -126,6 +126,12 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 	float3 diffuseColor = PreExposure::Decode(MainRW[dispatchID.xy].xyz);
 	float3 specularColor = PreExposure::Decode(SpecularTexture[dispatchID.xy]);
 	float3 albedo = AlbedoTexture[dispatchID.xy];
+#if defined(RADIANCE_CASCADES) || defined(DEBUG)
+	const bool subsurfaceSkin = MasksTexture[dispatchID.xy].x > 0.0;
+	const float masks2AO = 1.0 - Masks2Texture[dispatchID.xy].x;
+	if (subsurfaceSkin)
+		albedo *= masks2AO;
+#endif
 
 	float depth = DepthTexture[dispatchID.xy];
 	float4 positionWS = float4(2 * float2(uv.x, -uv.y + 1) - 1, depth, 1);
@@ -177,9 +183,8 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 		else
 			rc = RcTexture[dispatchID.xy];
 		float3 linAlbedo = ColorManagement::SceneToLinear(albedo / Color::PBRLightingScale);
-		// Masks2.x stores 1 - vertexAO (Lighting.hlsl only); cleared to 0 for
-		// pixels with no vertex AO contribution, so vertexAO defaults to 1.
-		float vertexAO = 1.0 - Masks2Texture[dispatchID.xy].x;
+		// Masks2 is cleared to 0 for pixels with no vertex AO contribution, so vertexAO defaults to 1.
+		float vertexAO = subsurfaceSkin ? 1.0 : masks2AO;
 		ao = saturate(rc.a / max(vertexAO, EPSILON_DIVISION));
 		float3 multiBounceAo = MultiBounceAO(linAlbedo, ao);
 		// Replace Ambient: the cascades supply the bounced light themselves, so the ambient gets the plain
