@@ -455,6 +455,7 @@ public:
 		IsStarField = 1 << 15,
 		IsGalaxyLayer = 1 << 16,
 		PlacedEffect = 1 << 17,  ///< Effect mesh of a placed static, such as river foam and rapids
+		WaterFlowmapAtlas = 1 << 18,  ///< Water draw whose ObjectUV and CellTexCoordOffset hold Unified Water flowmap atlas values
 		SnowInactive = 1 << 21,
 		SnowLODTree = 1 << 22,
 		SnowRooftop = 1 << 23,
