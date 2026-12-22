@@ -40,6 +40,7 @@ VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 
 	bool bird = (particle.Type & ParticleSim::FlagBird) != 0;
 	bool firefly = (particle.Type & ParticleSim::FlagFirefly) != 0;
+	bool seedPuff = (particle.Type & ParticleSim::FlagSeedPuff) != 0;
 
 	float seed = ParticleSim::Hash(instanceID, asuint(particle.GroundZ));
 	float3 up = float3(0.0, 0.0, 1.0);
@@ -75,6 +76,34 @@ VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 		}
 		puff = float2(streak, particle.Opacity);
 	}
+	if (seedPuff) {
+		bool resting = (particle.Type & ParticleSim::FlagResting) != 0;
+		float yawSeed = ParticleSim::Hash(instanceID, asuint(particle.GroundZ) ^ 0x5bd1e995u);
+		float yaw = ParticleSim::SeedPuffYaw(particle, yawSeed);
+		float settle = 0.0;
+		float2 lean = particle.Velocity.xy * 0.006;
+		if (resting) {
+			settle = smoothstep(0.0, 0.25, particle.Age - particle.Velocity.z);
+			lean = 0.0;
+		}
+		lean *= min(1.0, 0.6 / max(length(lean), 1e-4));
+		float swayPhase = particle.Age * lerp(1.1, 1.9, seed) + yawSeed * Math::TAU;
+		float3 hanging = float3(lean + float2(sin(swayPhase), cos(swayPhase * 0.83)) * 0.22, 1.0);
+		float3 lying = float3(cos(yaw), sin(yaw), 0.3);
+		float3 axis = normalize(lerp(hanging, lying, settle));
+		float2 planar = float2(dot(axis, lengthAxis), dot(axis, widthAxis));
+		float planarLength = length(planar);
+		if (planarLength > 1e-3) {
+			planar /= planarLength;
+		} else {
+			planar = float2(0.0, 1.0);
+		}
+		float3 across = lengthAxis * planar.y - widthAxis * planar.x;
+		widthAxis = lengthAxis * planar.x + widthAxis * planar.y;
+		lengthAxis = across;
+		center.z += settle * halfWidth * 0.5;
+		puff = float2(dot(axis, normal), yawSeed * Math::TAU + ParticleSim::SeedPuffAirborneAge(particle) * particle.Growth * 0.08);
+	}
 	if (bird) {
 		float planarSpeed = length(particle.Velocity.xy);
 		lengthAxis = planarSpeed > 1e-3 ? float3(particle.Velocity.xy / planarSpeed, 0.0) : float3(1.0, 0.0, 0.0);
@@ -93,7 +122,10 @@ VS_OUTPUT main(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 	}
 	float3 positionWS = center + lengthAxis * corner.x * halfLength + widthAxis * corner.y * halfWidth;
 
-	float fade = (1.0 - smoothstep(particle.Lifetime - 1.5, particle.Lifetime, particle.Age)) * smoothstep(0.0, 1.0, particle.Age);
+	float fade = 1.0 - smoothstep(particle.Lifetime - 1.5, particle.Lifetime, particle.Age);
+	if (!seedPuff) {
+		fade *= smoothstep(0.0, 1.0, particle.Age);
+	}
 	float distance = length(center);
 	float farFade = 1.0 - smoothstep(3500.0, 5000.0, distance);
 	if (bird) {

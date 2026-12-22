@@ -4,19 +4,28 @@
 namespace ParticleSim
 {
 	static const uint TypeLeaf = 7;
+	static const uint FlagResting = 0x200u;
+	static const uint FlagFloating = 0x400u;
+	static const uint FlagSeedPuff = 0x800u;
 	static const uint FlagFluff = 0x1000u;
 	static const uint FlagFirefly = 0x2000u;
 	static const uint FlagPollen = 0x4000u;
+	static const uint FlagPerched = 0x10000u;
 	static const uint FlagBird = 0x100000u;
 	static const uint FlagMote = 0x200000u;
 
+	static const uint LeafKindSeedPuff = 3;
 	static const uint LeafKindFirefly = 4;
 	static const uint LeafKindPollen = 5;
 	static const uint LeafKindBird = 10;
 	static const uint LeafKindMote = 11;
 
 	static const float LeafLift = 0.5;
+	static const float SeedPuffLifetime = 40.0;
+	static const float SeedPuffRestTime = 3.0;
+	static const uint MaxMovers = 16;
 
+	static const uint FrameFlagWetness = 1u << 0;
 	static const uint FrameFlagSnowCover = 1u << 1;
 	static const uint FrameFlagFog = 1u << 2;
 
@@ -63,7 +72,9 @@ namespace ParticleSim
 		float2 Wind;
 		float LeafWind;
 		float FireflyBrightness;
-		float2 FramePad;
+		uint MoverCount;
+		float FramePad;
+		float4 Movers[MaxMovers * 2];
 	};
 
 	float Hash(uint seed)
@@ -104,6 +115,27 @@ namespace ParticleSim
 	{
 		float ground = particle.GroundZ + dot(particle.Extra.xy, particle.Position.xy);
 		return max(ground, particle.Extra.z) + LeafLift;
+	}
+
+	float SeedPuffSurfaceZ(Particle particle, out bool water)
+	{
+		if (particle.Type & FlagPerched) {
+			water = false;
+			return particle.Extra.z + LeafLift;
+		}
+		float ground = particle.GroundZ + dot(particle.Extra.xy, particle.Position.xy);
+		water = particle.Extra.z > ground;
+		return max(ground, particle.Extra.z) + LeafLift;
+	}
+
+	float SeedPuffAirborneAge(Particle particle)
+	{
+		return (particle.Type & FlagResting) ? particle.Velocity.z : particle.Age;
+	}
+
+	float SeedPuffYaw(Particle particle, float seed)
+	{
+		return seed * 6.28318530718 + SeedPuffAirborneAge(particle) * particle.Growth * 0.15;
 	}
 }
 

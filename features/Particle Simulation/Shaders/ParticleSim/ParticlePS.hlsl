@@ -162,17 +162,108 @@ float4 Finish(PS_INPUT input, float3 color, float3 highlight, float alpha, float
 	return float4(PreExposure::Encode(max(color * alpha + highlight * coverage * saturate(input.Color.a * 2.0), 0.0)), alpha);
 }
 
+float SeedPuff(float2 uv, float seedValue, float axisView, float spin, float aaWidth, out float body, out float fibre)
+{
+	static const uint FibreCount = 28;
+	static const float FibreWidth = 0.0075;
+	static const float TipSize = 0.018;
+	static const float StalkWidth = 0.011;
+
+	uint id = asuint(seedValue);
+	uint stride = 1u;
+	if (aaWidth > 0.7) {
+		stride = 4u;
+	} else if (aaWidth > 0.3) {
+		stride = 2u;
+	}
+	bool tuft = ParticleSim::Hash(id, 11u) < 0.3;
+	float inPlane = sqrt(saturate(1.0 - axisView * axisView));
+	float2 hub = float2(0.0, tuft ? 0.0 : 0.2 * inPlane);
+	float2 achene = hub - float2(0.0, (tuft ? 0.2 : 0.8) * inPlane);
+	float reach = tuft ? 0.78 : 0.7;
+	float width = max(FibreWidth, aaWidth * 0.5);
+	float gain = FibreWidth / width;
+	float tipRadius = max(TipSize, aaWidth * 0.7);
+	float tipGain = (TipSize * TipSize) / (tipRadius * tipRadius);
+	float2 offset = uv - hub;
+
+	float through = 1.0;
+	float glint = 0.0;
+	float2 spanSum = 0.0;
+	[loop] for (uint i = 0; i < FibreCount; i += stride)
+	{
+		float r0 = ParticleSim::Hash(id, 20u + i);
+		float r1 = frac(r0 * 7.31 + 0.17);
+		float r2 = frac(r0 * 13.7 + 0.61);
+		float phi = spin + (float(i) + (r0 - 0.5) * 0.7) * (Math::TAU / float(FibreCount));
+		float cosCone = tuft ? lerp(-0.85, 0.9, frac(float(i) * 0.618034 + r1 * 0.2)) : lerp(0.05, 0.45, r1);
+		float sinCone = sqrt(1.0 - cosCone * cosCone);
+		float sinPhi, cosPhi;
+		sincos(phi, sinPhi, cosPhi);
+		float fibreLength = reach * lerp(0.78, 1.0, r2);
+		float2 bend = float2(0.0, tuft ? 0.0 : 0.22 * inPlane * fibreLength);
+		float2 span = float2(sinCone * cosPhi, cosCone * inPlane - sinCone * sinPhi * axisView) * fibreLength + bend;
+		spanSum += span * float(stride);
+
+		float along = saturate(dot(offset, span) / max(dot(span, span), 1e-6));
+		float2 curve = span * along + bend * (along * along - along);
+		float2 tangent = span + bend * (2.0 * along - 1.0);
+		along = saturate(along + dot(offset - curve, tangent) / max(dot(tangent, tangent), 1e-6));
+		curve = span * along + bend * (along * along - along);
+		float strand = saturate(0.5 + (width - length(offset - curve)) / aaWidth) * gain * lerp(0.8, 0.48, along);
+		float keep = 1.0 - strand;
+		if (stride > 1u) {
+			keep *= keep;
+		}
+		if (stride > 2u) {
+			keep *= keep;
+		}
+		through *= keep;
+
+		float2 toTip = offset - span;
+		glint += exp(-dot(toTip, toTip) / (tipRadius * tipRadius)) * float(stride);
+	}
+	float strands = 1.0 - through;
+	float tips = saturate(glint * tipGain * 0.35);
+	float2 middle = offset - spanSum * (0.5 / float(FibreCount));
+	float fuzz = saturate(1.0 - dot(middle, middle) / (0.55 * 0.55));
+	fuzz = 0.07 * fuzz * fuzz;
+
+	float stalkWidth = max(StalkWidth, aaWidth * 0.5);
+	float2 stalk = achene - hub;
+	float stalkAlong = saturate(dot(offset, stalk) / max(dot(stalk, stalk), 1e-6));
+	float stem = inPlane > 0.02 ? saturate(0.5 + (stalkWidth - length(offset - stalk * stalkAlong)) / aaWidth) * (StalkWidth / stalkWidth) : 0.0;
+
+	float2 halfSize = float2(0.042, max(0.11 * inPlane, 0.045));
+	float2 local = (uv - (achene - float2(0.0, halfSize.y * 0.8))) / halfSize;
+	float inside = (1.0 - length(local)) * min(halfSize.x, halfSize.y);
+	float area = halfSize.x * halfSize.y * Math::PI;
+	float kernel = aaWidth * 0.5;
+	float achenes = saturate(0.5 + inside / (2.0 * kernel)) * min(1.0, area / max(kernel * kernel * 4.0, area));
+
+	float soft = 1.0 - (1.0 - strands) * (1.0 - tips) * (1.0 - fuzz);
+	soft = saturate(soft * (1.0 + 0.8 * smoothstep(0.12, 0.45, aaWidth)));
+	float dark = saturate(max(achenes, stem * 0.85));
+	float coverage = 1.0 - (1.0 - soft) * (1.0 - dark);
+	body = coverage > 1e-4 ? saturate(dark / coverage) : 0.0;
+	fibre = saturate(strands + tips);
+	return coverage;
+}
+
 float4 main(PS_INPUT input) : SV_Target
 {
 	float2 uvWidth = fwidth(input.TexCoord);
 	float aaWidth = max(max(uvWidth.x, uvWidth.y), 1e-3);
 	bool bird = (input.Type & ParticleSim::FlagBird) != 0;
 	bool firefly = (input.Type & ParticleSim::FlagFirefly) != 0;
+	bool seedPuff = (input.Type & ParticleSim::FlagSeedPuff) != 0;
 	float2 uv = input.TexCoord;
 
 	float coverage;
 	float fireflyCore = 0.0;
 	float fireflySpill = 0.0;
+	float seedBody = 0.0;
+	float seedFibre = 0.0;
 	if (firefly) {
 		float streak = input.SphereCoord.x;
 		float2 head = float2(uv.x * (1.0 + streak), uv.y);
@@ -195,6 +286,8 @@ float4 main(PS_INPUT input) : SV_Target
 		float body = (1.0 - length(float2((uv.x - 0.05) / 0.6, uv.y / 0.1))) * 0.1;
 		float tail = (uv.x > -0.8 && uv.x < -0.3) ? 0.05 + 0.11 * saturate((-0.3 - uv.x) / 0.45) - abs(uv.y) : -1.0;
 		coverage = saturate(max(max(wing, body), tail) / aaWidth + 0.5);
+	} else if (seedPuff) {
+		coverage = SeedPuff(uv, input.Seed, input.SphereCoord.x, input.SphereCoord.y, aaWidth, seedBody, seedFibre);
 	} else {
 		float radius = length(uv);
 		float fibres = Random::perlinNoise(float3(normalize(uv + 1e-4) * 3.0, input.Seed * 41.0)) * 0.25;
@@ -256,14 +349,16 @@ float4 main(PS_INPUT input) : SV_Target
 		highlight = directional * shadow * albedo * (0.25 + 1.5 * forward);
 		alpha *= lerp(0.1, 1.0, shadow);
 	}
-	else if (input.Type & ParticleSim::FlagPollen)
+	else if (input.Type & (ParticleSim::FlagPollen | ParticleSim::FlagSeedPuff))
 	{
+		albedo *= lerp(1.0, float3(0.12, 0.058, 0.018), seedBody);
 		float lightFacing = dot(normal, lightDirection);
-		float transmission = saturate(-lightFacing);
+		float transmission = saturate(-lightFacing) * (1.0 - seedBody);
 		float3 transmitted = albedo * saturate(albedo * 2.2);
 		color = albedo * (ambient + directional * shadow * 0.75 + GetPointLighting(positionWS, input.Position.xy)) + transmitted * directional * shadow * transmission;
 		float sheen = pow(saturate(dot(reflect(viewDirection, normal), lightDirection)), 24.0) * 0.05;
-		highlight = directional * shadow * sheen;
+		float backGlow = pow(saturate(dot(viewDirection, lightDirection)), 6.0) * seedFibre * (1.0 - seedBody);
+		highlight = directional * shadow * (sheen + backGlow);
 	}
 	else
 	{

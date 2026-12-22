@@ -1,6 +1,54 @@
+#include "Common/FrameBuffer.hlsli"
+#include "Common/SharedData.hlsli"
 #include "ParticleSim/Common.hlsli"
 
 RWStructuredBuffer<ParticleSim::Particle> Particles : register(u0);
+
+#if defined(SKYLIGHTING)
+#	include "Skylighting/Skylighting.hlsli"
+
+Texture2D<float> ZenithDepth : register(t1);
+
+bool GetOccluderDepth(float3 positionMS, out float occluderDepth)
+{
+	float gap;
+	uint2 dims;
+	const bool captured = Skylighting::SampleZenith(ZenithDepth, positionMS, gap, dims);
+	occluderDepth = Skylighting::ZenithProject(positionMS).z - gap;
+	return captured;
+}
+
+bool LandsOnRoof(float3 position, float previousZ, float surfaceZ, out float roofZ, out float2 roofSlope)
+{
+	roofZ = 0.0;
+	roofSlope = 0.0;
+	const float reach = 12.0;
+	float3 relative = position - FrameBuffer::CameraPosAdjust.xyz;
+	float centre;
+	if (!GetOccluderDepth(relative, centre)) {
+		return false;
+	}
+	float depth = Skylighting::ZenithProject(relative).z;
+	float depthPerUnit = (Skylighting::ZenithProject(relative + float3(0.0, 0.0, 64.0)).z - depth) / 64.0;
+	if (abs(depthPerUnit) < 1e-7) {
+		return false;
+	}
+	roofZ = position.z + (centre - depth) / depthPerUnit;
+	if (roofZ <= surfaceZ + 24.0 || previousZ < roofZ - 6.0 || position.z > roofZ + ParticleSim::LeafLift) {
+		return false;
+	}
+	float east;
+	float west;
+	float north;
+	float south;
+	if (!GetOccluderDepth(relative + float3(reach, 0.0, 0.0), east) || !GetOccluderDepth(relative - float3(reach, 0.0, 0.0), west) || !GetOccluderDepth(relative + float3(0.0, reach, 0.0), north) || !GetOccluderDepth(relative - float3(0.0, reach, 0.0), south)) {
+		return false;
+	}
+	float bumpiness = (abs(east + west - 2.0 * centre) + abs(north + south - 2.0 * centre)) / abs(depthPerUnit);
+	roofSlope = float2(east - west, north - south) / depthPerUnit / (2.0 * reach);
+	return bumpiness <= 10.0 && dot(roofSlope, roofSlope) <= 4.0;
+}
+#endif
 
 void SimulateBird(inout ParticleSim::Particle particle, uint index)
 {
@@ -79,6 +127,94 @@ void SimulateFirefly(inout ParticleSim::Particle particle, uint index)
 	particle.Extra.w = (float)kind;
 }
 
+void RestSeedPuff(inout ParticleSim::Particle particle, float seed, float restTime, uint flags)
+{
+	particle.Velocity = float3(0.0, 0.0, particle.Age);
+	particle.Type |= ParticleSim::FlagResting | flags;
+	particle.Lifetime = min(particle.Lifetime, particle.Age + restTime * lerp(0.75, 1.25, frac(seed * 13.7)));
+}
+
+void SimulateSeedPuff(inout ParticleSim::Particle particle, uint index)
+{
+	float deltaTime = ParticleSim::DeltaTime;
+	float seed = ParticleSim::Hash(index, asuint(particle.GroundZ));
+	float2 wind = ParticleSim::Wind * ParticleSim::LeafWind;
+	bool water;
+
+	[branch] if (particle.Type & ParticleSim::FlagResting)
+	{
+		if (particle.Type & ParticleSim::FlagFloating) {
+			particle.Velocity.xy = lerp(particle.Velocity.xy, wind * 0.12, 1.0 - exp(-0.8 * deltaTime));
+			particle.Position.xy += particle.Velocity.xy * deltaTime;
+		}
+		particle.Position.z = ParticleSim::SeedPuffSurfaceZ(particle, water);
+		return;
+	}
+
+	[loop] for (uint i = 0; i < ParticleSim::MoverCount; i++)
+	{
+		float4 moverPosition = ParticleSim::Movers[i * 2];
+		float4 moverVelocity = ParticleSim::Movers[i * 2 + 1];
+		float height = particle.Position.z - moverPosition.z;
+		if (height < -24.0 || height > moverVelocity.w) {
+			continue;
+		}
+		float moverSpeed = length(moverVelocity.xy);
+		float2 moveDirection = moverVelocity.xy / moverSpeed;
+		float2 side = float2(-moveDirection.y, moveDirection.x);
+		float2 offset = particle.Position.xy - moverPosition.xy;
+		float along = dot(offset, moveDirection);
+		float across = dot(offset, side);
+		float distance = length(float2(along < 0.0 ? along * 0.45 : along, across));
+		if (distance >= moverPosition.w) {
+			continue;
+		}
+		float weight = 1.0 - distance / moverPosition.w;
+		float speedFactor = saturate((moverSpeed - 25.0) / 300.0);
+		particle.Velocity.xy += (moverVelocity.xy * 0.8 - particle.Velocity.xy) * saturate(weight * deltaTime * 3.0);
+		particle.Velocity.xy += side * sign(across) * weight * speedFactor * 90.0 * deltaTime;
+		particle.Velocity.z += weight * speedFactor * 120.0 * deltaTime;
+	}
+
+	float time = ParticleSim::Time;
+	float phase = seed * 6.28318530718;
+	float windStrength = saturate(length(ParticleSim::Wind) / 60.0);
+	float windSpeed = length(wind);
+	float2 windDirection = float2(1.0, 0.0);
+	if (windSpeed > 1e-3) {
+		windDirection = wind / windSpeed;
+	}
+	float yaw = ParticleSim::SeedPuffYaw(particle, ParticleSim::Hash(index, asuint(particle.GroundZ) ^ 0x5bd1e995u));
+	float2 slip = float2(-sin(yaw), cos(yaw)) * cos(particle.Age * abs(particle.Growth) + phase) * 4.0;
+	float2 sway = float2(-windDirection.y, windDirection.x) * windStrength * 50.0 * sin(time * 1.3 + phase * 2.9);
+	float updraft = windStrength * (90.0 * (0.6 * sin(time * 2.1 + phase * 3.7) + 0.4 * sin(time * 0.9 + phase * 1.3)) + 30.0) + 8.0 * sin(time * 1.1 + phase * 2.3) + 6.0;
+	float3 eddy = float3(sin(time * 1.3 + phase * 1.7), sin(time * 1.7 + phase * 2.3), 0.4 * sin(time * 2.3 + phase * 3.1)) * 18.0;
+	float3 target = float3(wind + slip + sway, updraft - 9.0) + eddy;
+	particle.Velocity = lerp(particle.Velocity, target, 1.0 - exp(-1.6 * deltaTime));
+	float previousZ = particle.Position.z;
+	particle.Position += particle.Velocity * deltaTime;
+
+	float surfaceZ = ParticleSim::SeedPuffSurfaceZ(particle, water);
+	if (particle.Velocity.z > 0.0) {
+		return;
+	}
+#if defined(SKYLIGHTING)
+	float roofZ;
+	float2 roofSlope;
+	[branch] if (LandsOnRoof(particle.Position, previousZ, surfaceZ, roofZ, roofSlope))
+	{
+		particle.Position.z = roofZ + ParticleSim::LeafLift;
+		particle.Extra.xyz = float3(roofSlope, roofZ);
+		RestSeedPuff(particle, seed, ParticleSim::SeedPuffRestTime, ParticleSim::FlagPerched);
+		return;
+	}
+#endif
+	if (particle.Position.z <= surfaceZ) {
+		particle.Position.z = surfaceZ;
+		RestSeedPuff(particle, seed, ParticleSim::SeedPuffRestTime * (water ? 0.6 : 1.0), water ? ParticleSim::FlagFloating : 0u);
+	}
+}
+
 [numthreads(64, 1, 1)] void main(uint3 dispatchID : SV_DispatchThreadID) {
 	uint index = dispatchID.x;
 	if (index >= ParticleSim::LeafMax)
@@ -103,6 +239,8 @@ void SimulateFirefly(inout ParticleSim::Particle particle, uint index)
 		SimulateFirefly(particle, index);
 	} else if (particle.Type & ParticleSim::FlagPollen) {
 		SimulatePollen(particle, index);
+	} else if (particle.Type & ParticleSim::FlagSeedPuff) {
+		SimulateSeedPuff(particle, index);
 	}
 
 	Particles[index] = particle;

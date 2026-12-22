@@ -48,12 +48,26 @@ float EvaluateSnowCover(float3 absolutePosition, float3 normal, float skyOcclusi
 #endif
 }
 
-uint PlanGroundLife(ParticleSim::SpawnEvent spawn)
+float EvaluateWetness(float3 normal, float skyOcclusion)
+{
+	if (!(ParticleSim::FrameFlags & ParticleSim::FrameFlagWetness)) {
+		return 0.0;
+	}
+	float minWetnessAngle = saturate(max(SharedData::wetnessEffectsSettings.MinRainWetness, normal.z));
+	float rainWetness = SharedData::wetnessEffectsSettings.Wetness * minWetnessAngle * SharedData::wetnessEffectsSettings.MaxRainWetness;
+	return saturate(rainWetness * saturate(skyOcclusion * 2.0));
+}
+
+uint PlanGroundLife(ParticleSim::SpawnEvent spawn, uint kind)
 {
 	float3 normal = normalize(float3(-spawn.LandSlope, 1.0));
 	float skyOcclusion = GetSkyOcclusion(spawn.Position - FrameBuffer::CameraPosAdjust.xyz + float3(0.0, 0.0, 8.0), normal);
 	float snowWeight = smoothstep(0.3, 0.7, EvaluateSnowCover(spawn.Position, normal, skyOcclusion));
-	return min((uint)round(spawn.LeafCount * (1.0 - snowWeight)), spawn.LeafCount);
+	float keep = 1.0 - snowWeight;
+	if (kind == ParticleSim::LeafKindSeedPuff) {
+		keep *= 1.0 - smoothstep(0.15, 0.6, EvaluateWetness(normal, skyOcclusion));
+	}
+	return min((uint)round(spawn.LeafCount * keep), spawn.LeafCount);
 }
 
 [numthreads(64, 1, 1)] void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID) {
@@ -66,8 +80,8 @@ uint PlanGroundLife(ParticleSim::SpawnEvent spawn)
 	}
 	uint kind = spawn.LeafKind & 0xFFu;
 	if (localIndex == 0u) {
-		if (kind == ParticleSim::LeafKindFirefly || kind == ParticleSim::LeafKindPollen) {
-			gsLeafCount = PlanGroundLife(spawn);
+		if (kind == ParticleSim::LeafKindFirefly || kind == ParticleSim::LeafKindPollen || kind == ParticleSim::LeafKindSeedPuff) {
+			gsLeafCount = PlanGroundLife(spawn, kind);
 		} else {
 			gsLeafCount = spawn.LeafCount;
 		}
@@ -168,5 +182,22 @@ uint PlanGroundLife(ParticleSim::SpawnEvent spawn)
 		pollen.Opacity = 0.9;
 		pollen.Extra = float4(plane.xy, spawn.WaterZ, 0.0);
 		Particles[slot] = pollen;
+	} else if (kind == ParticleSim::LeafKindSeedPuff) {
+		float2 wind = ParticleSim::Wind * ParticleSim::LeafWind;
+		float3 seedPuffPosition = spawn.Position + float3(radial * sqrt(r2) * 120.0, 0.0);
+		seedPuffPosition.z = max(plane.z + dot(plane.xy, seedPuffPosition.xy), spawn.WaterZ) + lerp(15.0, 110.0, r3);
+
+		ParticleSim::Particle seedPuff = (ParticleSim::Particle)0;
+		seedPuff.Position = seedPuffPosition;
+		seedPuff.Velocity = float3(wind * lerp(0.6, 1.0, r4) + radial * lerp(0.0, 8.0, r5), lerp(-4.0, 6.0, r6));
+		seedPuff.Lifetime = ParticleSim::SeedPuffLifetime;
+		seedPuff.Color = Color::Albedo(ColorManagement::DiffuseToWorking(lerp(float3(0.86, 0.84, 0.76), float3(0.92, 0.90, 0.86), r7)));
+		seedPuff.Size = lerp(1.1, 1.9, ParticleSim::Hash(seed, 9));
+		seedPuff.Type = ParticleSim::TypeLeaf | ParticleSim::FlagSeedPuff | ParticleSim::FlagFluff;
+		seedPuff.GroundZ = plane.z;
+		seedPuff.Growth = lerp(4.5, 10.0, r6) * (r4 < 0.5 ? -1.0 : 1.0);
+		seedPuff.Opacity = 1.0;
+		seedPuff.Extra = float4(plane.xy, spawn.WaterZ, 0.0);
+		Particles[slot] = seedPuff;
 	}
 }

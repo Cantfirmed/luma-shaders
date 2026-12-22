@@ -13,6 +13,7 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainShadows.h"
 #include "Features/VolumetricShadows.h"
+#include "Features/WetnessEffects.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -31,12 +32,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FireflyBrightness,
 	FirefliesWarmMonthsOnly,
 	PollenIntensity,
+	SeedPuffIntensity,
 	AmbientDistance)
 
 namespace
 {
 	constexpr uint32_t kMaxLeaves = 4096;
-	constexpr uint32_t kMaxEventsPerFrame = 16;
+	constexpr uint32_t kMaxSeedPuffs = 12288;
+	constexpr uint32_t kMaxParticles = kMaxLeaves + kMaxSeedPuffs;
+	constexpr uint32_t kMaxEventsPerFrame = 32;
 	constexpr float kMaxDeltaTime = 0.1f;
 	constexpr float kTeleportDistance = 4096.0f;
 	constexpr float kBirdLifetime = 48.0f;
@@ -61,6 +65,19 @@ namespace
 	constexpr float kPollenHover = 160.0f;
 	constexpr float kPollenNear = 40.0f;
 	constexpr float kPollenFar = 500.0f;
+	constexpr float kSeedPuffLifetime = 40.0f;
+	constexpr float kSeedPuffProbesPerSecond = 40.0f;
+	constexpr uint32_t kMaxSeedPuffProbesPerFrame = 6;
+	constexpr uint32_t kMaxSeedPuffProbesPerFrameCap = 12;
+	constexpr float kSeedPuffShare = 0.35f;
+	constexpr float kSeedPuffCluster = 10.0f;
+	constexpr uint32_t kMaxSeedPuffCluster = 24;
+	constexpr float kSeedPuffBurst = 2.0f * kMaxSeedPuffCluster;
+	constexpr float kSeedPuffsPerSecond = (kMaxSeedPuffs - kSeedPuffBurst - kMaxSeedPuffCluster) / (kSeedPuffLifetime + 1.0f);
+	constexpr float kSeedPuffNear = 80.0f;
+	constexpr float kSeedPuffFar = 700.0f;
+	constexpr float kSeedPuffHalfAngle = 1.0f;
+	constexpr float kMoverMinSpeed = 25.0f;
 	constexpr float kNoWater = -1.0e9f;
 	constexpr float kLandSlopeProbe = 48.0f;
 	constexpr float kMaxLandSlope = 1.2f;
@@ -69,6 +86,7 @@ namespace
 	constexpr float kLandVertexSpacing = 128.0f;
 	constexpr int kLandGridSize = 17;
 	constexpr int kLandLayers = 6;
+	constexpr uint32_t kFrameFlagWetness = 1u << 0;
 	constexpr uint32_t kFrameFlagSnowCover = 1u << 1;
 	constexpr uint32_t kFrameFlagFog = 1u << 2;
 	constexpr uint32_t kConstantSlots = 13;
@@ -280,20 +298,20 @@ void ParticleSim::SetupResources()
 {
 	auto device = globals::d3d::device;
 
-	particleBuffer = eastl::make_unique<Buffer>(StructuredBufferDesc<Particle>(kMaxLeaves, true, false), nullptr, "ParticleSim::Particles");
+	particleBuffer = eastl::make_unique<Buffer>(StructuredBufferDesc<Particle>(kMaxParticles, true, false), nullptr, "ParticleSim::Particles");
 	{
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
 		srvDesc.Buffer.FirstElement = 0;
-		srvDesc.Buffer.NumElements = kMaxLeaves;
+		srvDesc.Buffer.NumElements = kMaxParticles;
 		particleBuffer->CreateSRV(srvDesc);
 
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
 		uavDesc.Format = DXGI_FORMAT_UNKNOWN;
 		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
 		uavDesc.Buffer.FirstElement = 0;
-		uavDesc.Buffer.NumElements = kMaxLeaves;
+		uavDesc.Buffer.NumElements = kMaxParticles;
 		particleBuffer->CreateUAV(uavDesc);
 	}
 
@@ -384,7 +402,11 @@ ID3D11ComputeShader* ParticleSim::GetSpawnCS()
 ID3D11ComputeShader* ParticleSim::GetSimulateCS()
 {
 	if (!simulateCS && !shaderCompileFailed) {
-		simulateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ParticleSim\\SimulateCS.hlsl", {}, "cs_5_0")));
+		std::vector<std::pair<const char*, const char*>> defines;
+		if (globals::features::skylighting.loaded) {
+			defines.push_back({ "SKYLIGHTING", nullptr });
+		}
+		simulateCS.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\ParticleSim\\SimulateCS.hlsl", defines, "cs_5_0")));
 		shaderCompileFailed = !simulateCS;
 	}
 	return simulateCS.get();
@@ -512,6 +534,30 @@ float ParticleSim::GetGrassCover(RE::TESObjectCELL* a_cell, const RE::NiPoint3& 
 	return std::clamp(grass, 0.0f, 1.0f);
 }
 
+bool ParticleSim::SampleGrass(RE::NiPoint3& a_point, float a_waterLimit, float& o_waterZ, float& o_grass)
+{
+	auto tes = globals::game::tes;
+	float landZ = 0.0f;
+	if (!tes->GetLandHeight(a_point, landZ) || !std::isfinite(landZ)) {
+		return false;
+	}
+	auto cell = tes->GetCell(RE::NiPoint3{ a_point.x, a_point.y, landZ });
+	if (!cell || !cell->IsExteriorCell()) {
+		return false;
+	}
+	a_point.z = landZ;
+	o_waterZ = kNoWater;
+	float waterHeight = 0.0f;
+	if (cell->GetWaterHeight(a_point, waterHeight) && std::isfinite(waterHeight) && waterHeight > landZ - 400.0f) {
+		o_waterZ = waterHeight;
+	}
+	if (o_waterZ > landZ + a_waterLimit) {
+		return false;
+	}
+	o_grass = GetGrassCover(cell, a_point);
+	return o_grass > 0.0f;
+}
+
 bool ParticleSim::ProbeGrass(const RE::NiPoint3& a_cameraPosition, float a_near, float a_far, bool a_sqrtReach, float a_waterLimit, RE::NiPoint3& o_point, float& o_waterZ, float2& o_slope, float& o_grass)
 {
 	auto tes = globals::game::tes;
@@ -536,25 +582,7 @@ bool ParticleSim::ProbeGrass(const RE::NiPoint3& a_cameraPosition, float a_near,
 	const float distance = a_near + (a_far - a_near) * reach;
 	o_point = { a_cameraPosition.x + std::cos(angle) * distance, a_cameraPosition.y + std::sin(angle) * distance, a_cameraPosition.z };
 
-	float landZ = 0.0f;
-	if (!tes->GetLandHeight(o_point, landZ) || !std::isfinite(landZ)) {
-		return false;
-	}
-	auto cell = tes->GetCell(RE::NiPoint3{ o_point.x, o_point.y, landZ });
-	if (!cell || !cell->IsExteriorCell()) {
-		return false;
-	}
-	o_point.z = landZ;
-	o_waterZ = kNoWater;
-	float waterHeight = 0.0f;
-	if (cell->GetWaterHeight(o_point, waterHeight) && std::isfinite(waterHeight) && waterHeight > landZ - 400.0f) {
-		o_waterZ = waterHeight;
-	}
-	if (o_waterZ > landZ + a_waterLimit) {
-		return false;
-	}
-	o_grass = GetGrassCover(cell, o_point);
-	if (o_grass <= 0.0f) {
+	if (!SampleGrass(o_point, a_waterLimit, o_waterZ, o_grass)) {
 		return false;
 	}
 	return GetLandSlope(tes, o_point, o_slope);
@@ -562,9 +590,27 @@ bool ParticleSim::ProbeGrass(const RE::NiPoint3& a_cameraPosition, float a_near,
 
 uint32_t ParticleSim::ReserveLeafSlots(uint32_t a_count)
 {
+	if (nextLeafSlot + a_count > kMaxLeaves) {
+		nextLeafSlot = 0;
+	}
 	const uint32_t first = nextLeafSlot;
-	nextLeafSlot = (nextLeafSlot + a_count) % kMaxLeaves;
+	nextLeafSlot += a_count;
 	return first;
+}
+
+uint32_t ParticleSim::ReserveSeedPuffSlots(uint32_t a_count)
+{
+	if (nextSeedPuffSlot + a_count > kMaxSeedPuffs) {
+		nextSeedPuffSlot = 0;
+	}
+	const uint32_t first = kMaxLeaves + nextSeedPuffSlot;
+	nextSeedPuffSlot += a_count;
+	return first;
+}
+
+uint32_t ParticleSim::GetParticleRange() const
+{
+	return simulationTime < seedPuffsUntil ? kMaxParticles : kMaxLeaves;
 }
 
 bool ParticleSim::IsWildlifeWorld()
@@ -829,6 +875,117 @@ void ParticleSim::BuildPollenEvents(const RE::NiPoint3& a_cameraPosition, float 
 	}
 }
 
+float ParticleSim::NextRandom()
+{
+	eventSeed = eventSeed * 1664525u + 1013904223u;
+	return static_cast<float>((eventSeed >> 8) & 0xFFFFu) / 65535.0f;
+}
+
+void ParticleSim::BuildSeedPuffEvents(const RE::NiPoint3& a_cameraPosition, float a_deltaTime)
+{
+	auto tes = globals::game::tes;
+	auto camera = RE::Main::WorldRootCamera();
+	if (settings.SeedPuffIntensity <= 0.0f || !tes || !camera || Util::IsInterior() || !IsWildlifeWorld()) {
+		seedPuffBudget = 0.0f;
+		return;
+	}
+	if (a_deltaTime <= 0.0f) {
+		return;
+	}
+
+	auto sky = globals::game::sky;
+	const float windStrength = sky ? std::clamp(sky->windSpeed, 0.0f, 1.0f) : 0.0f;
+	const float windAngle = sky ? sky->windAngle : 0.0f;
+	const bool precipitation = sky && sky->currentWeather && sky->currentWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy, RE::TESWeather::WeatherDataFlag::kSnow);
+	const float cluster = kSeedPuffCluster * kSeedPuffShare * settings.SeedPuffIntensity * (0.5f + 0.5f * Smoothstep(0.05f, 0.4f, windStrength));
+	if (precipitation || std::lround(cluster * 1.4f) == 0) {
+		seedPuffBudget = 0.0f;
+		return;
+	}
+
+	const auto& rotate = camera->world.rotate;
+	const float cameraYaw = std::atan2(rotate.entry[1][0], rotate.entry[0][0]);
+	const RE::NiPoint3 windDirection{ std::cos(windAngle), std::sin(windAngle), 0.0f };
+	const float farDistance = std::max(settings.AmbientDistance, 200.0f);
+	const float nearDistance = std::min(kSeedPuffNear, farDistance * 0.5f);
+	const float rangeScale = farDistance / kSeedPuffFar;
+	const uint32_t perFrame = std::min(kMaxSeedPuffProbesPerFrameCap, static_cast<uint32_t>(std::ceil(static_cast<float>(kMaxSeedPuffProbesPerFrame) * std::max(rangeScale, 1.0f))));
+	seedPuffAllowance = std::min(seedPuffAllowance + kSeedPuffsPerSecond * a_deltaTime, kSeedPuffBurst);
+	seedPuffBudget = std::min(seedPuffBudget + kSeedPuffProbesPerSecond * rangeScale * a_deltaTime, static_cast<float>(perFrame) * 1.5f);
+
+	for (uint32_t probe = 0; seedPuffBudget >= 1.0f && probe < perFrame && frameEvents.size() < kMaxEventsPerFrame; ++probe) {
+		seedPuffBudget -= 1.0f;
+		const float angle = cameraYaw + (NextRandom() * 2.0f - 1.0f) * kSeedPuffHalfAngle;
+		const float distance = nearDistance + (farDistance - nearDistance) * NextRandom();
+		RE::NiPoint3 point{ a_cameraPosition.x + std::cos(angle) * distance, a_cameraPosition.y + std::sin(angle) * distance, a_cameraPosition.z };
+		point -= windDirection * (std::min(distance * 0.3f, 300.0f) * windStrength);
+		float waterZ = kNoWater;
+		float grass = 0.0f;
+		if (!SampleGrass(point, 0.0f, waterZ, grass)) {
+			continue;
+		}
+		const auto count = std::min({ kMaxSeedPuffCluster, static_cast<uint32_t>(seedPuffAllowance), static_cast<uint32_t>(std::lround(cluster * grass * (0.6f + 0.8f * NextRandom()))) });
+		if (count == 0) {
+			continue;
+		}
+		float2 slope{ 0.0f, 0.0f };
+		if (!GetLandSlope(tes, point, slope)) {
+			continue;
+		}
+
+		seedPuffAllowance -= static_cast<float>(count);
+		eventSeed = eventSeed * 1664525u + 1013904223u;
+		SpawnEvent seedPuffEvent{};
+		seedPuffEvent.Position = { point.x, point.y, point.z };
+		seedPuffEvent.Forward = { windDirection.x, windDirection.y };
+		seedPuffEvent.Seed = eventSeed;
+		seedPuffEvent.LeafSlot = ReserveSeedPuffSlots(count);
+		seedPuffEvent.LeafCount = count;
+		seedPuffEvent.LeafKind = static_cast<uint32_t>(LeafKind::SeedPuff);
+		seedPuffEvent.LandSlope = slope;
+		seedPuffEvent.WaterZ = waterZ;
+		frameEvents.push_back(seedPuffEvent);
+		seedPuffsUntil = simulationTime + kSeedPuffLifetime + 1.0f;
+		activeUntil = std::max(activeUntil, seedPuffsUntil);
+	}
+}
+
+void ParticleSim::AddMover(RE::Actor* a_actor, const RE::NiPoint3& a_cameraPosition, float a_reach)
+{
+	if (!a_actor || !a_actor->Is3DLoaded() || a_actor->IsDisabled() || a_cameraPosition.GetSquaredDistance(a_actor->GetPosition()) > a_reach * a_reach) {
+		return;
+	}
+	RE::NiPoint3 velocity;
+	a_actor->GetLinearVelocity(velocity);
+	const float speedSquared = velocity.x * velocity.x + velocity.y * velocity.y;
+	if (!std::isfinite(speedSquared) || !std::isfinite(velocity.z) || speedSquared < kMoverMinSpeed * kMoverMinSpeed) {
+		return;
+	}
+	const float height = a_actor->GetHeight();
+	const float scale = std::isfinite(height) && height > 0.0f ? std::clamp(height / 128.0f, 0.35f, 4.0f) : 1.0f;
+	movers.push_back({ a_actor->GetPosition(), velocity, 30.0f * scale, 60.0f * scale });
+}
+
+void ParticleSim::BuildMovers(const RE::NiPoint3& a_cameraPosition)
+{
+	movers.clear();
+	if (simulationTime >= seedPuffsUntil || Util::IsInterior()) {
+		return;
+	}
+
+	const float reach = std::max(settings.AmbientDistance, 200.0f);
+	AddMover(globals::game::player, a_cameraPosition, reach);
+	if (auto processLists = RE::ProcessLists::GetSingleton()) {
+		for (auto& handle : processLists->highActorHandles) {
+			AddMover(handle.get().get(), a_cameraPosition, reach);
+		}
+	}
+	if (movers.size() > kMaxMovers) {
+		std::partial_sort(movers.begin(), movers.begin() + kMaxMovers, movers.end(), [&a_cameraPosition](const Mover& a_left, const Mover& a_right) { return a_cameraPosition.GetSquaredDistance(a_left.Position) < a_cameraPosition.GetSquaredDistance(a_right.Position); });
+		movers.resize(kMaxMovers);
+	}
+}
+
 ParticleSim::FrameData ParticleSim::BuildFrameData(float a_deltaTime, uint32_t a_eventCount) const
 {
 	FrameData data{};
@@ -858,9 +1015,21 @@ ParticleSim::FrameData ParticleSim::BuildFrameData(float a_deltaTime, uint32_t a
 		data.FrameFlags |= kFrameFlagSnowCover;
 	}
 
+	auto& wetnessEffects = globals::features::wetnessEffects;
+	if (wetnessEffects.loaded && wetnessEffects.settings.EnableWetnessEffects) {
+		data.FrameFlags |= kFrameFlagWetness;
+	}
+
+	data.MoverCount = static_cast<uint32_t>(movers.size());
+	for (size_t i = 0; i < movers.size(); ++i) {
+		const auto& mover = movers[i];
+		data.Movers[i * 2] = { mover.Position.x, mover.Position.y, mover.Position.z, mover.Radius };
+		data.Movers[i * 2 + 1] = { mover.Velocity.x, mover.Velocity.y, mover.Velocity.z, mover.Height };
+	}
+
 	data.DeltaTime = a_deltaTime;
 	data.EventCount = a_eventCount;
-	data.LeafMax = kMaxLeaves;
+	data.LeafMax = GetParticleRange();
 	data.Time = simulationTime;
 	data.FireflyBrightness = settings.FireflyBrightness;
 	if (auto sky = globals::game::sky; sky && !Util::IsInterior()) {
@@ -916,6 +1085,8 @@ void ParticleSim::Render(RE::BSShaderAccumulator* a_accumulator)
 	BuildMoteEvents(cameraPosition, deltaTime);
 	BuildFireflyEvents(cameraPosition, deltaTime);
 	BuildPollenEvents(cameraPosition, deltaTime);
+	BuildSeedPuffEvents(cameraPosition, deltaTime);
+	BuildMovers(cameraPosition);
 
 	const bool active = !frameEvents.empty() || simulationTime < activeUntil + 0.5f;
 	if (active || clear)
@@ -985,9 +1156,9 @@ void ParticleSim::Dispatch(float a_deltaTime, bool a_clear)
 	context->CSSetConstantBuffers(12, 1, &perFrame);
 	context->CSSetUnorderedAccessViews(0, 1, &particleUAV, nullptr);
 
+	auto& skylighting = globals::features::skylighting;
 	if (eventCount > 0) {
 		auto& snowCover = globals::features::snowCover;
-		auto& skylighting = globals::features::skylighting;
 		ID3D11ShaderResourceView* spawnResources[kCSResourceSlots] = { eventBuffer->srv.get(), snowCover.loaded ? snowCover.views.back().get() : nullptr, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr };
 		context->CSSetShaderResources(0, kCSResourceSlots, spawnResources);
 		context->CSSetSamplers(0, 1, &sampler);
@@ -997,8 +1168,12 @@ void ParticleSim::Dispatch(float a_deltaTime, bool a_clear)
 		context->CSSetShaderResources(0, kCSResourceSlots, nullResources);
 	}
 
+	ID3D11ShaderResourceView* zenithOcclusion = skylighting.loaded && skylighting.texZenithOcclusion ? skylighting.texZenithOcclusion->srv.get() : nullptr;
+	context->CSSetShaderResources(1, 1, &zenithOcclusion);
 	context->CSSetShader(simulate, nullptr, 0);
-	context->Dispatch(kMaxLeaves / 64, 1, 1);
+	context->Dispatch(GetParticleRange() / 64, 1, 1);
+	ID3D11ShaderResourceView* nullZenithOcclusion = nullptr;
+	context->CSSetShaderResources(1, 1, &nullZenithOcclusion);
 
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
@@ -1029,7 +1204,7 @@ void ParticleSim::Dispatch(float a_deltaTime, bool a_clear)
 	context->PSSetSamplers(0, kPSSamplerSlots, pixelSamplers);
 	context->PSSetShader(pixelShader, nullptr, 0);
 
-	context->DrawInstanced(4, kMaxLeaves, 0, 0);
+	context->DrawInstanced(4, GetParticleRange(), 0, 0);
 
 	profiler->EndPass();
 
@@ -1068,9 +1243,17 @@ void ParticleSim::DrawSettings()
 		ImGui::TreePop();
 	}
 
+	if (ImGui::TreeNodeEx(T(TKEY("seed_puffs"), "Seed Puffs"), ImGuiTreeNodeFlags_DefaultOpen)) {
+		ImGui::SliderFloat(T(TKEY("seed_puff_intensity"), "Seed Puff Amount"), &settings.SeedPuffIntensity, 0.0f, 3.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextWrapped("%s", T(TKEY("seed_puff_intensity_tooltip"), "Seed puffs floating on the breeze over grassland, more in wind. Rain, snow, and wet or snowy ground keep them away. 0 turns them off."));
+		}
+		ImGui::TreePop();
+	}
+
 	ImGui::SliderFloat(T(TKEY("ambient_distance"), "Ambient Distance"), &settings.AmbientDistance, 200.0f, 3000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextWrapped("%s", T(TKEY("ambient_distance_tooltip"), "How far from the camera (in game units) fireflies and pollen appear. Pollen stops at 500. More are spawned the further it reaches, so the density stays about the same."));
+		ImGui::TextWrapped("%s", T(TKEY("ambient_distance_tooltip"), "How far from the camera (in game units) seed puffs, fireflies and pollen appear. Pollen stops at 500. More are spawned the further it reaches, so the density stays about the same."));
 	}
 
 	if (ImGui::TreeNodeEx(T(TKEY("dust"), "Dust"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1093,6 +1276,7 @@ void ParticleSim::LoadSettings(json& o_json)
 	sanitize(settings.FireflyIntensity, defaults.FireflyIntensity, 0.0f, 3.0f);
 	sanitize(settings.FireflyBrightness, defaults.FireflyBrightness, 0.1f, 4.0f);
 	sanitize(settings.PollenIntensity, defaults.PollenIntensity, 0.0f, 3.0f);
+	sanitize(settings.SeedPuffIntensity, defaults.SeedPuffIntensity, 0.0f, 3.0f);
 	sanitize(settings.AmbientDistance, defaults.AmbientDistance, 200.0f, 3000.0f);
 }
 
