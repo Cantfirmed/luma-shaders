@@ -185,7 +185,8 @@ private:
 	static_assert(sizeof(Emit) == 16);
 
 	// a light's place in the gpu tables; the key changes whenever the slot passes to another light
-#pragma warning(suppress: 4324)  // LightData is over-aligned; the padding is intended
+#pragma warning(push)
+#pragma warning(disable: 4324)  // LightData is over-aligned; the padding is intended
 	struct Slot
 	{
 		const RE::BSLight* light = nullptr;
@@ -204,6 +205,7 @@ private:
 		bool retracePending = false;
 		uint missed = 0;
 	};
+#pragma warning(pop)
 
 	struct Job
 	{
