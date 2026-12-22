@@ -45,6 +45,7 @@
 #include "Features/TerrainHelper.h"
 #include "Features/TerrainShadows.h"
 #include "Features/TerrainVariation.h"
+#include "Features/TreeInstancing.h"
 #include "Features/TreeWind.h"
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
@@ -301,7 +302,8 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::postProcessing,
 		&globals::features::proceduralNightSky,
 		&globals::features::particleSim,
-		&globals::features::furShells
+		&globals::features::furShells,
+		&globals::features::treeInstancing
 	};
 
 	return features;
