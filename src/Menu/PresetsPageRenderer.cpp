@@ -93,7 +93,7 @@ namespace
 
 	bool CanApplyPack(const UnifiedPresetCatalog::PackInfo& pack)
 	{
-		return pack.valid && (pack.hasEffects11 || pack.hasCSPresets || pack.hasBaseline || pack.hasFormEdits);
+		return pack.valid && (pack.hasEffects11 || pack.hasCSPresets || pack.hasBaseline || pack.hasFormEdits) && !UnifiedPresetCatalog::GetSingleton().ConflictsWithActivePack(pack.id);
 	}
 
 	void ApplyPack(const UnifiedPresetCatalog::PackInfo& pack)
@@ -106,11 +106,10 @@ namespace
 	/// Pack awaiting applyConfirmation; looked up again on confirm since a rescan may replace it.
 	std::string pendingApplyPackId;
 
-	/** @brief Applies the pack, first asking for confirmation when its compatibility check found problems or it turns other presets off. */
+	/** @brief Applies the pack, first asking for confirmation when its compatibility check found problems. */
 	void RequestApplyPack(const UnifiedPresetCatalog::PackInfo& pack)
 	{
-		const auto& catalog = UnifiedPresetCatalog::GetSingleton();
-		const auto conflicts = catalog.GetConflictingPacks(pack.id);
+		const auto conflicts = UnifiedPresetCatalog::GetSingleton().GetConflictingPacks(pack.id);
 		if (!pack.compat.HasIssues() && conflicts.empty()) {
 			ApplyPack(pack);
 			return;
@@ -121,7 +120,7 @@ namespace
 				message += *line + "\n";
 		}
 		if (!conflicts.empty())
-			message += catalog.DescribeConflicts(conflicts);
+			message += UnifiedPresetCatalog::GetSingleton().DescribeConflicts(conflicts);
 		message += T("menu.presets.compat_apply_anyway", "Apply it anyway?");
 
 		pendingApplyPackId = pack.id;
@@ -781,10 +780,16 @@ void PresetsPageRenderer::RenderDetail()
 					Util::AddTooltip(T("menu.presets.nexus_link_tooltip", "Open this preset's Nexus Mods page."));
 				}
 				PresetCompatibility::DrawWarnings(pack->compat, false);
-				if (const auto conflicts = catalog.GetConflictingPacks(pack->id); !conflicts.empty()) {
-					Util::Text::WrappedWarning("%s", T("menu.presets.conflict_disabled", "Enabling this preset will disable:"));
-					for (const auto& id : conflicts)
-						ImGui::BulletText("%s", catalog.FindPack(id)->name.c_str());
+				if (catalog.ConflictsWithActivePack(pack->id))
+					Util::Text::WrappedWarning("%s", T("menu.presets.conflict_active", "Cannot be applied: it sets values the active preset sets differently."));
+				else if (!catalog.IsScenePackEnabled(pack->id) && !catalog.IsBaselineEnabled(pack->id)) {
+					const auto conflicts = catalog.GetConflictingPacks(pack->id);
+					if (!conflicts.empty()) {
+						Util::Text::WrappedWarning("%s", T("menu.presets.conflict_disabled", "Enabling this preset will disable:"));
+						for (const auto& id : conflicts)
+							if (const auto* other = catalog.FindPack(id))
+								ImGui::BulletText("%s", other->name.c_str());
+					}
 				}
 			}
 

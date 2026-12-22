@@ -7,16 +7,23 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
-#include <set>
 #include <string>
-#include <vector>
 
-// A declared Baseline pack stacks with another pack unless both set the same scene setting or form edit differently.
+// Mirrors Open Shaders' PresetActivation.h and PresetContent::Describe: pipeline-neutral packs stack unless they set the same address differently.
 namespace PresetActivation
 {
 	using Footprint = std::map<std::string, nlohmann::json>;
 
-	/** @brief A payload path as a case-insensitive key; Unicode names keep their spelling. */
+	/** @brief Whether both set a scene, record or control address to different values; Baseline values never conflict. */
+	inline bool Conflicts(const Footprint& first, const Footprint& second)
+	{
+		for (const auto& [key, value] : first)
+			if (const auto other = second.find(key); !key.starts_with("base/") && other != second.end() && value != other->second)
+				return true;
+		return false;
+	}
+
+	/** @brief Normalizes payload addresses without narrowing Unicode filenames. */
 	inline std::string PathKey(const std::filesystem::path& path)
 	{
 		auto key = Util::PathHelpers::ToUtf8(path);
@@ -25,62 +32,23 @@ namespace PresetActivation
 		return key;
 	}
 
-	/** @brief What a scene file or form edit belongs to: its weather or location folder, its scene folder, or the form edit itself. Empty for any other file. */
-	inline std::filesystem::path GetOwner(const std::filesystem::path& relative)
+	/** @brief Whether a relative file belongs to a native scene context. */
+	inline bool IsSceneFile(const std::filesystem::path& relative)
 	{
-		const auto depth = std::distance(relative.begin(), relative.end());
-		if (depth < 2 || relative.extension() != ".json") {
-			return {};
-		}
-		const auto first = PathKey(*relative.begin());
-		if (first == "forms") {
-			return relative;
-		}
-		if (first == "interioronly" || first == "timeofday") {
-			return *relative.begin();
-		}
-		if (depth > 2 && (first == "weather" || first == "locations")) {
-			return *relative.begin() / *std::next(relative.begin());
-		}
-		return {};
+		if (relative.empty() || relative.has_root_path() || std::ranges::any_of(relative, [](const auto& part) { return part == ".."; }) || relative.extension() != ".json")
+			return false;
+		const auto first = Util::PathHelpers::ToUtf8(*relative.begin());
+		return first == "InteriorOnly" || first == "TimeOfDay" || first == "Weather" || first == "Locations";
 	}
 
-	/** @brief A form key spelled the way scene discovery keys its context, so equivalent spellings share addresses. */
-	inline std::string CanonicalFormKey(const std::string& formKey)
-	{
-		const auto components = Util::ParseSpid(formKey);
-		if (components.localFormId == 0) {
-			return formKey;
-		}
-		// Resolved without SpidToFormId, which logs every miss.
-		auto* handler = RE::TESDataHandler::GetSingleton();
-		if (const auto* form = handler && !components.pluginName.empty() ? handler->LookupForm(components.localFormId, components.pluginName) : nullptr) {
-			return Util::FormIdToSpid(form->GetFormID());
-		}
-		return Util::FormatSpid(components.localFormId, components.pluginName);
-	}
-
-	/** @brief The key of a path inside a pack, with its weather or location folder re-spelled by CanonicalFormKey. */
-	inline std::string ContextKey(const std::filesystem::path& relative)
-	{
-		auto part = relative.begin();
-		const auto first = part == relative.end() ? std::string{} : PathKey(*part);
-		if ((first != "weather" && first != "locations") || std::next(part) == relative.end()) {
-			return PathKey(relative);
-		}
-		std::filesystem::path result = *part;
-		result /= Util::PathHelpers::FromUtf8(CanonicalFormKey(Util::PathHelpers::ToUtf8(*++part)));
-		while (++part != relative.end()) {
-			result /= *part;
-		}
-		return PathKey(result);
-	}
-
-	/** @brief The feature a scene file sets: its declared name, else the filename's suffix. */
+	/** @brief Reads a scene payload's declared feature or its legacy filename suffix. */
 	inline std::string SceneFeatureName(const std::filesystem::path& relative, const nlohmann::json& document)
 	{
-		if (const auto feature = document.find("_feature"); feature != document.end() && feature->is_string() && !feature->get_ref<const std::string&>().empty()) {
-			return feature->get<std::string>();
+		if (const auto feature = document.find("_feature"); feature != document.end()) {
+			if (!feature->is_string())
+				return {};
+			if (!feature->get_ref<const std::string&>().empty())
+				return feature->get<std::string>();
 		}
 		const auto stem = Util::PathHelpers::ToUtf8(relative.stem());
 		const auto split = stem.rfind('_');
@@ -90,130 +58,90 @@ namespace PresetActivation
 	/// Matches the runtime scene collector's bound, past which a pack file would exhaust the stack.
 	constexpr size_t kMaxNesting = 32;
 
-	/** @brief Flattens setting objects; arrays, scalars and state blends stay whole, and the document's own "_" keys are left out. */
-	inline void CollectValues(const nlohmann::json& values, const nlohmann::json::json_pointer& prefix, std::map<std::string, nlohmann::json>& result, size_t depth = 0)
+	/** @brief Flattens setting objects while keeping arrays, scalars and state blends indivisible. */
+	inline void CollectValues(const nlohmann::json& values, const std::string& prefix, Footprint& result, size_t depth = 0)
 	{
 		if (!values.is_object() || (depth > 0 && SceneBlend::IsValid(values))) {
-			result[prefix.to_string()] = values;
+			result[prefix] = values;
 			return;
 		}
-		if (depth >= kMaxNesting) {
+		if (depth >= kMaxNesting)
 			return;
-		}
-		for (const auto& [key, value] : values.items()) {
-			if (!prefix.empty() || !key.starts_with('_')) {
-				CollectValues(value, prefix / key, result, depth + 1);
+		for (const auto& [key, value] : values.items())
+			if (depth > 0 || !key.starts_with('_')) {
+				nlohmann::json::json_pointer pointer;
+				pointer /= key;
+				CollectValues(value, prefix + pointer.to_string(), result, depth + 1);
 			}
-		}
 	}
 
-	/** @brief Adds the settings a scene file or form edit supplies, with their deletion and transition metadata. */
-	inline void Describe(const std::filesystem::path& root, const std::filesystem::path& relative, Footprint& result)
+	/** @brief A form key spelled the way scene discovery keys its context, so equivalent spellings share addresses. */
+	inline std::string CanonicalFormKey(const std::string& formKey)
 	{
-		const auto document = Util::FileHelpers::ReadJsonObject(root / relative, "preset contents");
-		if (!document) {
-			return;
-		}
-		const auto owner = ContextKey(GetOwner(relative));
-		if (owner.starts_with("forms/")) {
-			result.try_emplace(owner, *document);
-			return;
-		}
-		const auto feature = SceneFeatureName(relative, *document);
-		if (feature.empty()) {
-			return;
-		}
-		const auto metadata = document->value("_metadata", nlohmann::json::object());
-		std::map<std::string, nlohmann::json> values;
-		CollectValues(*document, nlohmann::json::json_pointer(), values);
-		for (const auto& [path, value] : values) {
-			nlohmann::json state{ { "value", value }, { "deleted", false }, { "transition", nullptr } };
-			for (const auto& [key, field] : { std::pair{ "entryDeletions", "deleted" }, std::pair{ "entryTransitions", "transition" } }) {
-				const auto entries = metadata.is_object() ? metadata.find(key) : metadata.end();
-				const nlohmann::json::json_pointer pointer(path);
-				if (entries != metadata.end() && entries->contains(pointer)) {
-					state[field] = entries->at(pointer);
-				}
-			}
-			result.try_emplace(ContextKey(relative.parent_path()) + "/" + feature + path, std::move(state));
-		}
-		for (const auto* key : { "timeOfDayEnabled", "targetType" }) {
-			if (metadata.is_object() && metadata.contains(key)) {
-				result.try_emplace(owner + "?" + key, metadata.at(key));
-			}
-		}
+		const auto components = Util::ParseSpid(formKey);
+		if (components.localFormId == 0)
+			return formKey;
+		// Resolved without SpidToFormId, which logs every miss, and discovery describes every pack.
+		auto* handler = RE::TESDataHandler::GetSingleton();
+		if (const auto* form = handler && !components.pluginName.empty() ? handler->LookupForm(components.localFormId, components.pluginName) : nullptr)
+			return Util::FormIdToSpid(form->GetFormID());
+		return Util::FormatSpid(components.localFormId, components.pluginName);
 	}
 
-	/** @brief Scene files and form edits at or below a path inside a pack, relative to the pack and in the path order scene discovery reads them. */
-	inline std::vector<std::filesystem::path> ListFiles(const std::filesystem::path& root, const std::filesystem::path& below)
+	/** @brief The relative path with a Weather or Locations form folder re-spelled by CanonicalFormKey. */
+	inline std::filesystem::path CanonicalSceneContext(const std::filesystem::path& relative)
 	{
-		std::vector<std::filesystem::path> files;
-		std::error_code ec;
-		if (std::filesystem::is_regular_file(root / below, ec)) {
-			files.push_back(below);
-			return files;
-		}
-		std::filesystem::recursive_directory_iterator it(root / below, std::filesystem::directory_options::skip_permission_denied, ec);
-		for (const std::filesystem::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
-			std::error_code entryError;
-			auto relative = it->path().lexically_relative(root);
-			if (it->is_regular_file(entryError) && !GetOwner(relative).empty()) {
-				files.push_back(std::move(relative));
-			}
-		}
-		std::ranges::sort(files);
-		return files;
+		auto part = relative.begin();
+		if ((*part != "Weather" && *part != "Locations") || std::next(part) == relative.end())
+			return relative;
+		std::filesystem::path result = *part;
+		result /= Util::PathHelpers::FromUtf8(CanonicalFormKey(Util::PathHelpers::ToUtf8(*++part)));
+		while (++part != relative.end())
+			result /= *part;
+		return result;
 	}
 
-	/** @brief A pack's weather and location folders by ContextKey; a form spelled two ways has two. */
-	inline std::multimap<std::string, std::filesystem::path> ListContexts(const std::filesystem::path& root)
+	/** @brief Returns the exact setting and record addresses a native payload supplies. */
+	inline Footprint Describe(const std::filesystem::path& relative, const nlohmann::json& document)
 	{
-		std::multimap<std::string, std::filesystem::path> contexts;
-		for (const auto* kind : { "Weather", "Locations" }) {
-			std::error_code ec;
-			std::filesystem::directory_iterator it(root / kind, std::filesystem::directory_options::skip_permission_denied, ec);
-			for (const std::filesystem::directory_iterator end; !ec && it != end; it.increment(ec)) {
-				const auto relative = kind / it->path().filename();
-				contexts.emplace(ContextKey(relative), relative);
+		Footprint result;
+		if (!document.is_object() || relative.empty() || relative.has_root_path())
+			return result;
+		const auto first = Util::PathHelpers::ToUtf8(*relative.begin());
+		if (first == "Baseline")
+			CollectValues(document, "base/" + Util::PathHelpers::ToUtf8(relative.stem()), result);
+		else if (first == "Forms")
+			result["record/" + PathKey(relative)] = document;
+		else if (IsSceneFile(relative)) {
+			const auto featureName = SceneFeatureName(relative, document);
+			if (featureName.empty())
+				return result;
+			const auto canonical = CanonicalSceneContext(relative);
+			const auto context = PathKey(canonical.parent_path());
+			const auto metadata = document.find("_metadata");
+			Footprint values;
+			CollectValues(document, "", values);
+			for (const auto& [path, value] : values) {
+				nlohmann::json state{ { "value", value }, { "deleted", false }, { "transition", nullptr } };
+				if (metadata != document.end() && metadata->is_object()) {
+					for (const auto& [key, field] : { std::pair{ "entryDeletions", "deleted" }, std::pair{ "entryTransitions", "transition" } })
+						if (const auto entries = metadata->find(key); entries != metadata->end() && entries->is_object()) {
+							const nlohmann::json::json_pointer pointer(path);
+							if (entries->contains(pointer))
+								state[field] = entries->at(pointer);
+						}
+				}
+				result["scene/" + context + "/" + featureName + path] = std::move(state);
+			}
+			if (metadata != document.end() && metadata->is_object()) {
+				auto owner = canonical.parent_path();
+				if ((first == "Weather" || first == "Locations") && std::distance(owner.begin(), owner.end()) > 2)
+					owner = owner.parent_path();
+				for (const auto key : { "timeOfDayEnabled", "targetType" })
+					if (metadata->contains(key))
+						result["context/" + PathKey(owner) + "/" + key] = metadata->at(key);
 			}
 		}
-		return contexts;
-	}
-
-	/** @brief Whether two packs set the same scene setting or form edit differently. Reads only what both of them supply, so the smaller pack belongs first. */
-	inline bool Conflicts(const std::filesystem::path& firstRoot, const std::filesystem::path& secondRoot)
-	{
-		const auto contexts = ListContexts(secondRoot);
-		std::map<std::string, Footprint> shared;
-		std::set<std::string> seen;
-		for (const auto& relative : ListFiles(firstRoot, {})) {
-			const auto owner = GetOwner(relative);
-			const auto [second, added] = shared.try_emplace(ContextKey(owner));
-			if (added) {
-				std::vector<std::filesystem::path> folders;
-				for (auto [context, end] = contexts.equal_range(second->first); context != end; ++context) {
-					folders.push_back(context->second);
-				}
-				if (folders.empty()) {
-					folders.push_back(owner);
-				}
-				for (const auto& folder : folders) {
-					for (const auto& file : ListFiles(secondRoot, folder)) {
-						Describe(secondRoot, file, second->second);
-					}
-				}
-			}
-			if (second->second.empty()) {
-				continue;
-			}
-			Footprint first;
-			Describe(firstRoot, relative, first);
-			for (const auto& [key, value] : first) {
-				if (const auto other = second->second.find(key); seen.insert(key).second && other != second->second.end() && other->second != value) {
-					return true;
-				}
-			}
-		}
-		return false;
+		return result;
 	}
 }

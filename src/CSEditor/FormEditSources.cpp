@@ -69,9 +69,10 @@ namespace FormEditSources
 			return userFile;
 		if (!GetPackFormKeys().contains(key))
 			return {};
-		for (const auto& packRoot : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots()) {
-			if (auto packFile = GetFilePath(GetPackFormsRoot(packRoot), key); std::filesystem::exists(packFile, ec))
-				return packFile;
+		for (const auto& root : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots()) {
+			const auto path = GetFilePath(GetPackFormsRoot(root), key);
+			if (std::filesystem::is_regular_file(path, ec))
+				return path;
 		}
 		return {};
 	}
@@ -80,8 +81,10 @@ namespace FormEditSources
 	{
 		if (!packKeys) {
 			packKeys.emplace();
-			for (const auto& packRoot : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots())
-				packKeys->merge(ScanKeys(GetPackFormsRoot(packRoot)));
+			for (const auto& root : UnifiedPresetCatalog::GetSingleton().GetActivePackRoots()) {
+				const auto keys = ScanKeys(GetPackFormsRoot(root));
+				packKeys->insert(keys.begin(), keys.end());
+			}
 		}
 		return *packKeys;
 	}
