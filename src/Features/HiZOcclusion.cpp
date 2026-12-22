@@ -663,7 +663,10 @@ void HiZOcclusion::Prepass()
 	status = HiZStatus::ResourcesReady;
 	statusMessage.clear();
 
-	if (!InitHiZResources()) {
+	globals::profiler->BeginPass("HiZOcclusion::BuildPyramid");
+	const bool hiZReady = InitHiZResources();
+	globals::profiler->EndPass();
+	if (!hiZReady) {
 		// InitHiZResources sets appropriate status - don't spam logs
 		return;
 	}
@@ -693,11 +696,15 @@ void HiZOcclusion::Prepass()
 	}
 
 	if (readbackState.numPendingReads > 0 || !pendingGeometry.empty()) {
+		globals::profiler->BeginPass("HiZOcclusion::Test");
 		ExecuteVisibilityTests();
+		globals::profiler->EndPass();
 	}
 
 	ReadTileDepth();
+	globals::profiler->BeginPass("HiZOcclusion::TileDepth");
 	DispatchTileDepth();
+	globals::profiler->EndPass();
 
 	if (!shadowOcclusion.occluded.empty() && Angle(appliedShadowForward, currentCameraForward) + frameRotation > kGuardAngle)
 		ClearShadowOcclusionState();
