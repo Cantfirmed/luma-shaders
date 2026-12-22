@@ -151,7 +151,7 @@ namespace PresetCompatibility
 		auto* i18n = I18n::GetSingleton();
 		const std::string required{ requiredCsVersion };
 		if (host == CommunityShadersCompat::Host::CommunityShaders) {
-			warning.hostMessage = T("menu.presets.compat_host_cs", "Made for Community Shaders. Settings only Luma Shaders has are set to match how it looks there, and Screen Space GI settings carry over to Radiance Cascades.");
+			warning.hostMessage = T("menu.presets.compat_host_cs", "Made for Community Shaders. Settings only Luma Shaders has are set to match how it looks there.");
 			warning.hostMessageCompact = T("menu.presets.compat_host_cs_short", "Community Shaders preset");
 		}
 		if (warning.versionGap == VersionGap::Major) {

@@ -21,8 +21,6 @@ namespace CommunityShadersCompat
 		constexpr size_t kMaxTableSize = 256 * 1024;
 		constexpr size_t kMaxPackFileSize = 1024 * 1024;
 		constexpr size_t kMaxPackFilesScanned = 4000;
-		constexpr float kGIDefaultAORadius = 256.0f;
-		constexpr float kCascadesDefaultAORadius = 150.0f;
 		constexpr float kAuroraDefaultBrightness = 0.75f;
 		constexpr float kAuroraDefaultSpeed = 0.6f;
 
@@ -166,40 +164,6 @@ namespace CommunityShadersCompat
 				return true;
 			}
 			return a == b;
-		}
-
-		json TranslateScreenSpaceGI(const json& values)
-		{
-			json result = json::object();
-			if (values.contains("Enabled"))
-				result["Enabled"] = ReadBool(values, "Enabled", true);
-			if (!ReadBool(values, "EnableGI", true))
-				result["Strength"] = 0.0f;
-			else if (values.contains("GIStrength"))
-				result["Strength"] = std::clamp(ReadFloat(values, "GIStrength", 1.0f), 0.0f, 10.0f);
-			if (values.contains("AOPower"))
-				result["AOPower"] = std::clamp(ReadFloat(values, "AOPower", 1.0f), 0.0f, 6.0f);
-			if (values.contains("AORadius"))
-				result["AORadius"] = std::clamp(ReadFloat(values, "AORadius", kGIDefaultAORadius) * (kCascadesDefaultAORadius / kGIDefaultAORadius), 16.0f, 1000.0f);
-			return result;
-		}
-
-		json TranslateRadianceCascades(const json& values)
-		{
-			json result = json::object();
-			if (values.contains("Enabled"))
-				result["Enabled"] = ReadBool(values, "Enabled", true);
-			if (values.contains("Strength")) {
-				const float strength = std::clamp(ReadFloat(values, "Strength", 1.0f), 0.0f, 6.0f);
-				result["EnableGI"] = strength > 0.0f;
-				if (strength > 0.0f)
-					result["GIStrength"] = strength;
-			}
-			if (values.contains("AOPower"))
-				result["AOPower"] = std::clamp(ReadFloat(values, "AOPower", 1.0f), 0.0f, 6.0f);
-			if (values.contains("AORadius"))
-				result["AORadius"] = std::clamp(ReadFloat(values, "AORadius", kCascadesDefaultAORadius) * (kGIDefaultAORadius / kCascadesDefaultAORadius), 10.0f, 1024.0f);
-			return result;
 		}
 
 		json TranslateProceduralAurora(const json& values)
@@ -361,8 +325,6 @@ namespace CommunityShadersCompat
 
 	std::optional<std::string_view> GetTranslationTarget(std::string_view communityShadersFeature)
 	{
-		if (communityShadersFeature == "ScreenSpaceGI")
-			return "RadianceCascades";
 		if (communityShadersFeature == "ProceduralAurora")
 			return "ProceduralNightSky";
 		return std::nullopt;
@@ -377,8 +339,6 @@ namespace CommunityShadersCompat
 	{
 		if (!values.is_object())
 			return json::object();
-		if (communityShadersFeature == "ScreenSpaceGI")
-			return TranslateScreenSpaceGI(values);
 		if (communityShadersFeature == "ProceduralAurora")
 			return TranslateProceduralAurora(values);
 		return json::object();
@@ -386,12 +346,6 @@ namespace CommunityShadersCompat
 
 	std::optional<std::string_view> TranslateSettingKey(std::string_view communityShadersFeature, std::string_view key)
 	{
-		if (communityShadersFeature == "ScreenSpaceGI") {
-			if (key == "Enabled" || key == "AOPower" || key == "AORadius")
-				return key;
-			if (key == "EnableGI" || key == "GIStrength")
-				return "Strength";
-		}
 		if (communityShadersFeature == "ProceduralAurora") {
 			if (key == "Enabled" || key == "Brightness")
 				return "auroraIntensity";
@@ -403,8 +357,6 @@ namespace CommunityShadersCompat
 
 	std::optional<std::string_view> GetCommunityShadersCounterpart(std::string_view featureShortName)
 	{
-		if (featureShortName == "RadianceCascades")
-			return "ScreenSpaceGI";
 		if (featureShortName == "ProceduralNightSky")
 			return "ProceduralAurora";
 		return std::nullopt;
@@ -414,8 +366,6 @@ namespace CommunityShadersCompat
 	{
 		if (!values.is_object())
 			return json::object();
-		if (featureShortName == "RadianceCascades")
-			return TranslateRadianceCascades(values);
 		if (featureShortName == "ProceduralNightSky")
 			return TranslateNightSkyAurora(values);
 		return json::object();
