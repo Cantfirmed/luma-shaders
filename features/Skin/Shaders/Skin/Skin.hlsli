@@ -24,6 +24,7 @@ namespace Skin
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
 		SharedData::SkinData skinPerGeometryProfile;
+		float4 skinEnbParams;
 	};
 
 	SharedData::SkinData GetSkinData()

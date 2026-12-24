@@ -272,6 +272,31 @@ public:
 	void CheckCommonData();
 	void OverridePointLightColor(float3& a_color);
 
+	/** @brief The preset's skin settings, resolved once per frame in CheckCommonData and read by Skin, Subsurface Scattering and Radiance Cascades. */
+	struct SkinLightingParams
+	{
+		bool scattering = false;
+		float radius = 3.0f;
+		float amount = 0.5f;
+		float epidermalAmount = 1.0f;
+		float subdermalAmount = 1.0f;
+		float epidermalSaturation = 0.0f;
+		float subdermalSaturation = 0.85f;
+		float epidermalMix = 0.3f;
+		float subdermalMix = 0.3f;
+		float translucency = 0.3f;
+		float phase = 0.0f;
+		float surfaceBrightness = 1.0f;
+		bool applyAO = false;
+		float aoMultiplier = 1.0f;
+		float ilMultiplier = 1.0f;
+		bool specular = false;
+		float specularAmount = 1.0f;
+		bool complexLights = false;
+	} skinLighting;
+
+	void ResolveSkinLighting();
+
 	struct DirectionalAmbientColors
 	{
 		RE::NiColor directionalAmbientColors[3][2];

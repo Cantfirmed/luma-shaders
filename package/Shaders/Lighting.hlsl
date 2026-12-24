@@ -3079,6 +3079,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 		EvaluateLighting(pointLightContext, material,
 			tbnTr, uvOriginal, uvOriginal_ddx, uvOriginal_ddy, pointLightOutput);
+#			if defined(CS_SKIN_SHADING)
+		if (Skin::GetSkinData().skinParams.w > 0.0f && (light.lightFlags & LightLimitFix::LightFlags::Simple))
+			pointLightOutput.specular *= Skin::skinEnbParams.x;
+#			endif
 #			if defined(WETNESS_EFFECTS)
 		if (waterRoughnessSpecular < 1)
 			EvaluateWetnessLighting(wetnessNormal, pointLightContext, waterRoughnessSpecular, pointLightOutput);

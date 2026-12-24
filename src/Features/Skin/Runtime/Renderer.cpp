@@ -1,6 +1,7 @@
 #include "Features/Skin.h"
 
 #include "CSEditor/EditorWindow.h"
+#include "Features/Effects11.h"
 #include "Globals.h"
 #include "State.h"
 
@@ -246,6 +247,14 @@ void Skin::Prepass()
 		Invalidate();
 	}
 	characterRevision = characters->revision;
+
+	const auto& skinLighting = globals::features::effects11.skinLighting;
+	float specular = 1.0f;
+	if (skinLighting.complexLights)
+		specular = skinLighting.specular ? skinLighting.specularAmount : 0.0f;
+	// Scaled so the preset's defaults (translucency 0.3, amount 0.5) leave the material as authored
+	enbSkinParams = { specular, 1.0f, skinLighting.scattering ? skinLighting.translucency / 0.3f : 1.0f, skinLighting.scattering ? skinLighting.amount * 2.0f : 1.0f };
+
 	for (auto& [geometry, entry] : geometries) {
 		if (entry.actor && !SkinSurfaces::Belongs(geometry, entry.actor.get().get())) {
 			entry.ready = false;
@@ -289,7 +298,7 @@ Skin::SkinData Skin::MakeData(const SkinMaterials::Material& a_material, bool a_
 	data.skinParams2 = { p[Parameter::SecondarySpecularStrength], settings.ExtraSkinWetness, p[Parameter::Reflectance], p[Parameter::BaseColorMultiplier] };
 	const float bodyTiling = a_head ? 1.0f : p[Parameter::BodyTilingMultiplier];
 	data.skinDetailParams = { p[Parameter::DetailTiling] * bodyTiling, bodyTiling, p[Parameter::DetailStrength], float(p[Parameter::DetailEnabled] != 0) };
-	data.sssParams = { p[Parameter::Transmission], p[Parameter::TransmissionDepth], p[Parameter::SSSAmount], p[Parameter::TransmissionEnabled] };
+	data.sssParams = { p[Parameter::Transmission] * enbSkinParams.z, p[Parameter::TransmissionDepth], p[Parameter::SSSAmount] * enbSkinParams.w, p[Parameter::TransmissionEnabled] };
 	data.fuzzParams = { p[Parameter::Fuzz], p[Parameter::FuzzRoughness], p[Parameter::FuzzF0], p[Parameter::ExtraEdgeRoughness] };
 	data.physicalParams = { p[Parameter::PhysicalMainRoughnessMultiplier], p[Parameter::PhysicalSecondRoughnessMultiplier], p[Parameter::PhysicalSpecularStrength], p[Parameter::WetResponse] };
 	data.wetParams = settings.WetParams;
@@ -322,6 +331,7 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	if (!PerGeometryCB)
 		return;
 	PerGeometryData data{};
+	data.enbParams = enbSkinParams;
 	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
 	data.profile.skinParams.w = 0;
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {

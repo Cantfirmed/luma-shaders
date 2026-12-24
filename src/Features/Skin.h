@@ -78,9 +78,10 @@ struct Skin : Feature
 		float4 skinPerGeometry;
 		float4 materialFlags;
 		SkinData profile;
+		float4 enbParams;
 	};
 	static_assert(sizeof(SkinData) == 112);
-	static_assert(sizeof(PerGeometryData) == 144);
+	static_assert(sizeof(PerGeometryData) == 160);
 	SkinData GetCommonBufferData();
 
 	enum class Layer
@@ -200,6 +201,8 @@ private:
 	eastl::unique_ptr<ConstantBuffer> PerGeometryCB;
 	PerGeometryData uploadedPerGeometryData{};
 	bool perGeometryUploaded = false;
+	/** @brief The preset's skin scales: x point light specular, z transmission, w subsurface amount. */
+	float4 enbSkinParams{ 1.0f, 1.0f, 1.0f, 0.0f };
 	Editor editor;
 	uint64_t revision = 1;
 	uint64_t characterRevision = 0;

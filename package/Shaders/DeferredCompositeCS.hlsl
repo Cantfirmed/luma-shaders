@@ -178,7 +178,8 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 	float4 rc = float4(0.0, 0.0, 0.0, 1.0);
 	if (rcActive) {
 		float3 tracedAmbient = RcAmbientTexture[dispatchID.xy];
-		[branch] if (IsSkinMask(MasksTexture[dispatchID.xy].xy))
+		const bool rcSkin = IsSkinMask(MasksTexture[dispatchID.xy].xy);
+		[branch] if (rcSkin)
 			rc = SampleRcSkin(dispatchID.xy, tracedAmbient);
 		else
 			rc = RcTexture[dispatchID.xy];
@@ -197,6 +198,11 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 			float tracedVisibility = saturate(tracedLuminance / max(vertexAO, EPSILON_DIVISION));
 			ambientVisibility = min(1.0, (replaceAmbient ? tracedVisibility : MultiBounceAO(linAlbedo, tracedVisibility)) * (tracedAmbient / tracedLuminance));
 		}
+		if (rcSkin) {
+			const float skinAOPower = SharedData::radianceCascadesSettings.SkinAOPower;
+			ambientVisibility = skinAOPower > 0.0 ? pow(ambientVisibility, skinAOPower) : 1.0;
+			ao = skinAOPower > 0.0 ? pow(ao, skinAOPower) : 1.0;
+		}
 		if (replaceAmbient)
 			ambientVisibility *= SharedData::radianceCascadesSettings.AmbientKept;
 
@@ -210,7 +216,7 @@ float4 SampleRcSkin(uint2 pixCoord, out float3 ambient)
 		linDiffuseColor = ColorManagement::SceneToLinear(diffuseColor);
 
 		// Radiance Cascades' indirect light, after the AO above: its trace already accounts for occlusion.
-		linDiffuseColor += rc.rgb * linAlbedo;
+		linDiffuseColor += rc.rgb * linAlbedo * (rcSkin ? SharedData::radianceCascadesSettings.SkinILScale : 1.0);
 	}
 #endif
 

@@ -228,12 +228,47 @@ void EffectManager::RegisterSettings()
 	settingManager.RegisterBoolSetting("EnableDepthOfField", "EFFECT", false, false);
 	settingManager.RegisterBoolSetting("EnableWater", "EFFECT", false, false);
 	settingManager.RegisterBoolSetting("EnableAmbientOcclusion", "EFFECT", true, false);
+	settingManager.RegisterBoolSetting("EnableSkinSpecular", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableSubSurfaceScattering", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableComplexFireLights", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableComplexParticleLights", "EFFECT", false, false);
 
 	settingManager.RegisterBoolSetting("UseIndirectLighting", "SSAO_SSIL", false, false);
 	settingManager.RegisterFloatSetting("AOAmount", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
 	settingManager.RegisterFloatSetting("AOAmountInterior", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
 	settingManager.RegisterFloatSetting("ILAmount", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
 	settingManager.RegisterFloatSetting("ILAmountInterior", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterBoolSetting("ApplyToSSS", "SSAO_SSIL", false, false);
+	settingManager.RegisterFloatSetting("AOMultiplierSSS", "SSAO_SSIL", 1.0f, 0.01f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AOMultiplierSSSInterior", "SSAO_SSIL", 1.0f, 0.01f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ILMultiplierSSS", "SSAO_SSIL", 1.0f, 0.01f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ILMultiplierSSSInterior", "SSAO_SSIL", 1.0f, 0.01f, 10.0f, 0.01f, false);
+
+	settingManager.RegisterBoolSetting("EnableSeparateInteriorParameters", "SUBSURFACESCATTERING", false, false);
+	settingManager.RegisterFloatSetting("Radius", "SUBSURFACESCATTERING", 3.0f, 0.1f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("RadiusInterior", "SUBSURFACESCATTERING", 3.0f, 0.1f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("Amount", "SUBSURFACESCATTERING", 0.5f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AmountInterior", "SUBSURFACESCATTERING", 0.5f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalAmount", "SUBSURFACESCATTERING", 1.0f, 0.0f, 100.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalAmountInterior", "SUBSURFACESCATTERING", 1.0f, 0.0f, 100.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalAmount", "SUBSURFACESCATTERING", 1.0f, 0.0f, 100.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalAmountInterior", "SUBSURFACESCATTERING", 1.0f, 0.0f, 100.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalDiffuseSaturation", "SUBSURFACESCATTERING", 0.0f, -1.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalDiffuseSaturationInterior", "SUBSURFACESCATTERING", 0.0f, -1.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalDiffuseSaturation", "SUBSURFACESCATTERING", 0.85f, -1.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalDiffuseSaturationInterior", "SUBSURFACESCATTERING", 0.85f, -1.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalMix", "SUBSURFACESCATTERING", 0.3f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("EpidermalMixInterior", "SUBSURFACESCATTERING", 0.3f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalMix", "SUBSURFACESCATTERING", 0.3f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalMixInterior", "SUBSURFACESCATTERING", 0.3f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalTranslucency", "SUBSURFACESCATTERING", 0.3f, 0.1f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalTranslucencyInterior", "SUBSURFACESCATTERING", 0.3f, 0.1f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalPhase", "SUBSURFACESCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SubdermalPhaseInterior", "SUBSURFACESCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SurfaceBrightness", "SUBSURFACESCATTERING", 1.0f, 0.2f, 2.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SurfaceBrightnessInterior", "SUBSURFACESCATTERING", 1.0f, 0.2f, 2.0f, 0.01f, false);
+
+	settingManager.RegisterTimeOfDaySetting("SpecularAmount", "SKINSPECULAR", 1.0f, 0.0f, 10.0f, 0.01f, true);
 
 	settingManager.RegisterFloatSetting("Brightness", "COLORCORRECTION", 1.0f, 0.0f, 10000.0f, 0.01f, false);
 	settingManager.RegisterFloatSetting("GammaCurve", "COLORCORRECTION", 1.0f, 1.0f, 2.2f, 0.01f, false);
@@ -420,6 +455,8 @@ void EffectManager::RegisterSettings()
 	settingManager.SetCategoryDependency("IMAGEBASEDLIGHTING", "EnableImageBasedLighting", "EFFECT");
 	settingManager.SetCategoryDependency("VOLUMETRICRAYS", "EnableVolumetricRays", "EFFECT");
 	settingManager.SetCategoryDependency("SSAO_SSIL", "EnableAmbientOcclusion", "EFFECT");
+	settingManager.SetCategoryDependency("SUBSURFACESCATTERING", "EnableSubSurfaceScattering", "EFFECT");
+	settingManager.SetCategoryDependency("SKINSPECULAR", "EnableSkinSpecular", "EFFECT");
 
 	settingManager.SetSettingDependency("ProceduralGradientWeightCurve", "SKY", "UseProceduralGradientWeights", "SKY");
 	settingManager.SetSettingDependency("StarsAnimationTime", "SKY", "EnableAnimatedStars", "SKY");

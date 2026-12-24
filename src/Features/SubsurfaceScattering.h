@@ -66,6 +66,8 @@ public:
 
 	ConstantBuffer* blurCB = nullptr;
 	BlurCB blurCBData{};
+	/** @brief The preset's blur radius relative to its default of 3. */
+	float enbRadiusScale = 1.0f;
 
 	/** @brief Kernel offset range of the separable blur, in kernel units. */
 	static constexpr float kKernelRange = SSSS_N_SAMPLES > 20 ? 3.0f : 2.0f;

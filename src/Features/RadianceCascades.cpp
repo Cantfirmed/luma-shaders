@@ -935,7 +935,11 @@ RadianceCascades::CommonBufferData RadianceCascades::GetCommonBufferData() const
 {
 	const bool replace = settings.ReplaceAmbient && LightsScene() && !globals::state->isMapMenuOpen;
 	const float kept = Util::IsInterior() ? settings.InteriorAmbient : settings.ExteriorAmbient;
-	return { replace ? 1u : 0u, replace ? kept : 1.0f, {} };
+	const auto& skin = globals::features::effects11.skinLighting;
+	const bool driven = skin.scattering && IsManagedByE11();
+	const float skinAOPower = !driven ? 1.0f : skin.applyAO ? skin.aoMultiplier : 0.0f;
+	const float skinILScale = driven ? skin.ilMultiplier : 1.0f;
+	return { replace ? 1u : 0u, replace ? kept : 1.0f, skinAOPower, skinILScale };
 }
 
 void RadianceCascades::Draw()

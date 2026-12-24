@@ -97,6 +97,8 @@ namespace
 		{ "ENVIRONMENT", Group::Lighting },
 		{ "IMAGEBASEDLIGHTING", Group::Lighting },
 		{ "SSAO_SSIL", Group::Lighting },
+		{ "SUBSURFACESCATTERING", Group::Lighting },
+		{ "SKINSPECULAR", Group::Lighting },
 		{ "PARTICLE", Group::Lighting },
 		{ "LIGHTSPRITE", Group::Lighting },
 		{ "FIRE", Group::Lighting },
@@ -168,6 +170,10 @@ namespace
 			return { T("feature.effects11.category.imagebasedlighting", "Image Based Lighting"), T("feature.effects11.category.imagebasedlighting_desc", "Strength of image based lighting.") };
 		if (a_category == "SSAO_SSIL")
 			return { T("feature.effects11.category.ssao_ssil", "Ambient Occlusion and Indirect Lighting"), T("feature.effects11.category.ssao_ssil_desc", "Drives Screen Space GI while the preset owns it: AO and IL amounts, and whether indirect lighting is on.") };
+		if (a_category == "SUBSURFACESCATTERING")
+			return { T("feature.effects11.category.subsurfacescattering", "Subsurface Scattering"), T("feature.effects11.category.subsurfacescattering_desc", "Drives Subsurface Scattering and Advanced Skin: blur radius, epidermal and subdermal layers, translucency and surface brightness.") };
+		if (a_category == "SKINSPECULAR")
+			return { T("feature.effects11.category.skinspecular", "Skin Specular"), T("feature.effects11.category.skinspecular_desc", "Strength of point light specular on skin.") };
 		if (a_category == "PARTICLE")
 			return { T("feature.effects11.category.particle", "Particles"), T("feature.effects11.category.particle_desc", "Particle brightness and how much scene lighting affects particles.") };
 		if (a_category == "LIGHTSPRITE")

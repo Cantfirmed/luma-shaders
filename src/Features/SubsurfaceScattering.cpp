@@ -2,6 +2,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "Features/Effects11.h"
 #include "ShaderCache.h"
 #include "State.h"
 
@@ -230,7 +231,7 @@ float SubsurfaceScattering::GetDispatchPadding() const
 	// SSSS_FOVY is horizontal: reach is exact in x and scales by height/width in y
 	const auto* graphicsState = globals::game::graphicsState;
 	const float aspect = std::max(1.0f, (float)graphicsState->screenHeight / (float)graphicsState->screenWidth);
-	const float blur = std::max(settings.BaseProfile.BlurRadius, settings.HumanProfile.BlurRadius);
+	const float blur = std::max(settings.BaseProfile.BlurRadius, settings.HumanProfile.BlurRadius) * enbRadiusScale;
 	return 2.0f * kKernelRange * blur * aspect;
 }
 
@@ -254,6 +255,9 @@ void SubsurfaceScattering::DrawSSS()
 	if (skinBounds.Empty())
 		return;
 
+	const auto& skinLighting = globals::features::effects11.skinLighting;
+	enbRadiusScale = skinLighting.scattering ? skinLighting.radius / 3.0f : 1.0f;
+
 	const auto rect = GetDispatchRect();
 	if (rect.Empty())
 		return;
@@ -268,8 +272,8 @@ void SubsurfaceScattering::DrawSSS()
 
 		blurCBData.SSSS_FOVY = atan(1.0f / cameraData.projMat.m[0][0]) * 2.0f * (180.0f / 3.14159265359f);
 
-		blurCBData.BaseProfile = { settings.BaseProfile.BlurRadius, settings.BaseProfile.Thickness, 0, 0 };
-		blurCBData.HumanProfile = { settings.HumanProfile.BlurRadius, settings.HumanProfile.Thickness, 0, 0 };
+		blurCBData.BaseProfile = { settings.BaseProfile.BlurRadius * enbRadiusScale, settings.BaseProfile.Thickness, 0, 0 };
+		blurCBData.HumanProfile = { settings.HumanProfile.BlurRadius * enbRadiusScale, settings.HumanProfile.Thickness, 0, 0 };
 
 		blurCBData.BurleySamples = settings.BurleySamples;
 		// Burley always does full albedo removal/reapply; scatter mode only applies to Separable SSS.
@@ -277,6 +281,8 @@ void SubsurfaceScattering::DrawSSS()
 
 		blurCBData.MeanFreePathBase = settings.MeanFreePathBase;
 		blurCBData.MeanFreePathHuman = settings.MeanFreePathHuman;
+		blurCBData.MeanFreePathBase.w *= enbRadiusScale;
+		blurCBData.MeanFreePathHuman.w *= enbRadiusScale;
 
 		blurCBData.DispatchOrigin[0] = rect.left;
 		blurCBData.DispatchOrigin[1] = rect.top;

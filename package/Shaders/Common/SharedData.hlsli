@@ -654,7 +654,8 @@ namespace SharedData
 	{
 		uint ReplaceAmbient;
 		float AmbientKept;
-		float2 pad;
+		float SkinAOPower;
+		float SkinILScale;
 	};
 
 #if defined(SNOW_COVER) && (defined(PSHADER) || defined(COMPUTESHADER))

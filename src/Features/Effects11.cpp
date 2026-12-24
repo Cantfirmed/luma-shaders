@@ -1009,7 +1009,48 @@ void Effects11::CheckCommonData()
 		pointLighting.curve = settingManager.GetInterpolatedTimeOfDayValue("PointLightingCurve", "ENVIRONMENT");
 		pointLighting.desaturation = settingManager.GetInterpolatedTimeOfDayValue("PointLightingDesaturation", "ENVIRONMENT");
 		pointLighting.intensity = settingManager.GetInterpolatedTimeOfDayValue("PointLightingIntensity", "ENVIRONMENT");
+
+		ResolveSkinLighting();
 	}
+}
+
+static float SkinScatteringValue(SettingManager& a_settingManager, std::string_view a_key, bool a_interior)
+{
+	return a_settingManager.GetValue<float>(a_interior ? std::string(a_key) + "Interior" : std::string(a_key), "SUBSURFACESCATTERING");
+}
+
+void Effects11::ResolveSkinLighting()
+{
+	skinLighting = {};
+	if (!enableEffect || !loaded)
+		return;
+
+	auto& settingManager = SettingManager::GetSingleton();
+	const bool interior = Util::IsInterior();
+
+	skinLighting.scattering = settingManager.GetValue<bool>("EnableSubSurfaceScattering", "EFFECT");
+	if (skinLighting.scattering) {
+		const bool separate = interior && settingManager.GetValue<bool>("EnableSeparateInteriorParameters", "SUBSURFACESCATTERING");
+		skinLighting.radius = SkinScatteringValue(settingManager, "Radius", separate);
+		skinLighting.amount = SkinScatteringValue(settingManager, "Amount", separate);
+		skinLighting.epidermalAmount = SkinScatteringValue(settingManager, "EpidermalAmount", separate);
+		skinLighting.subdermalAmount = SkinScatteringValue(settingManager, "SubdermalAmount", separate);
+		skinLighting.epidermalSaturation = SkinScatteringValue(settingManager, "EpidermalDiffuseSaturation", separate);
+		skinLighting.subdermalSaturation = SkinScatteringValue(settingManager, "SubdermalDiffuseSaturation", separate);
+		skinLighting.epidermalMix = SkinScatteringValue(settingManager, "EpidermalMix", separate);
+		skinLighting.subdermalMix = SkinScatteringValue(settingManager, "SubdermalMix", separate);
+		skinLighting.translucency = SkinScatteringValue(settingManager, "SubdermalTranslucency", separate);
+		skinLighting.phase = SkinScatteringValue(settingManager, "SubdermalPhase", separate);
+		skinLighting.surfaceBrightness = SkinScatteringValue(settingManager, "SurfaceBrightness", separate);
+		skinLighting.applyAO = settingManager.GetValue<bool>("ApplyToSSS", "SSAO_SSIL");
+		skinLighting.aoMultiplier = settingManager.GetValue<float>(interior ? "AOMultiplierSSSInterior" : "AOMultiplierSSS", "SSAO_SSIL");
+		skinLighting.ilMultiplier = settingManager.GetValue<float>(interior ? "ILMultiplierSSSInterior" : "ILMultiplierSSS", "SSAO_SSIL");
+	}
+
+	skinLighting.complexLights = settingManager.GetValue<bool>("EnableComplexFireLights", "EFFECT") || settingManager.GetValue<bool>("EnableComplexParticleLights", "EFFECT");
+	skinLighting.specular = settingManager.GetValue<bool>("EnableSkinSpecular", "EFFECT");
+	if (skinLighting.specular)
+		skinLighting.specularAmount = settingManager.GetInterpolatedTimeOfDayValue("SpecularAmount", "SKINSPECULAR");
 }
 
 void Effects11::OverridePointLightColor(float3& a_color)
